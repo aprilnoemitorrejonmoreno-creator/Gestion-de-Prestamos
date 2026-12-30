@@ -40,8 +40,9 @@ await run(
 );
 await run("set test.actor='2'");
 assert.equal((await state()).clientes.length, 1);
+assert.equal((await state()).ajustes.tasa_inicial, 0);
 await run(
-  "insert into public.cartera_pagos(prestamo,importe,fecha,nota) values(1,20000,'2024-02-02','parcial');update public.cartera_ajustes set dias=3,metodo='capital'",
+  "insert into public.cartera_pagos(prestamo,importe,fecha,nota) values(1,20000,'2024-02-02','parcial');update public.cartera_ajustes set dias=3,metodo='capital',tasa_inicial=825",
 );
 await run("set test.actor='1'");
 const s = await state(),
@@ -53,6 +54,11 @@ assert.equal(p.cuotas[1].fecha, "2024-02-29");
 await assert.rejects(run("insert into public.cartera_pagos(prestamo,importe,fecha) values(1,20000,'2024-02-02')"), /Pago coincidente/);
 assert.equal(p.pagos[0].nota, "parcial");
 assert.equal(s.ajustes.dias, 3);
+assert.equal(s.ajustes.tasa_inicial, 825);
+assert.equal(p.tasa, 525);
+for (const invalid of [-1, 10001]) {
+  await assert.rejects(run("update public.cartera_ajustes set tasa_inicial=" + invalid), /check constraint/);
+}
 assert.deepEqual(
   s.actividad.slice(0, 4).map((x) => x.puesto),
   [2, 2, 1, 1],

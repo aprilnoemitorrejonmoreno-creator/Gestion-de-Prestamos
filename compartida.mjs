@@ -263,6 +263,7 @@ export async function shared(path, req, b, cents) {
       query = client
         .from("cartera_ajustes")
         .update({
+          ...(b.tasa_inicial === undefined ? {} : { tasa_inicial: cents(b.tasa_inicial, 0) }),
           dias: Number(b.dias),
           metodo: b.metodo,
           plan: b.plan,

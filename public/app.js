@@ -48,7 +48,8 @@ function settings() {
     "ajustes",
     `
  <label class="wide">Forma de pago inicial<select name="plan">${paymentOptions}</select></label>
- <p>Puedes cambiar la forma de pago y el interés en cada préstamo.</p>
+ <label class="wide">Interés predeterminado (%)<input name="tasa_inicial" type="number" required min="0" max="100" step="0.01" value="${(prefs.tasa_inicial ?? 0) / 100}" aria-describedby="rate-help"></label>
+ <p id="rate-help">Solo se aplica a préstamos nuevos. Puedes cambiarlo en cada préstamo o poner 0 para prestar sin interés.</p>
  <label class="wide">Días de tolerancia<input name="dias" type="number" required min="0" max="365" value="${prefs.dias}"></label>
  <p id="example"></p>
  <label class="wide">Distribución de pagos<select name="metodo">${Object.entries(
@@ -899,6 +900,7 @@ document.onclick = (e) => {
     );
     const f = dlg.querySelector("form");
     f.plan.value = data.ajustes?.plan || "single";
+    f.tasa.value = (data.ajustes?.tasa_inicial ?? 0) / 100;
     f.oninput = () => {
       const installments = f.plan.value !== "single";
       if (q("#count").hidden === installments) {
