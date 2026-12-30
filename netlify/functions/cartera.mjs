@@ -2,7 +2,7 @@ import handler from "../../api/index.mjs";
 
 export const config = {
   path: ["/login", "/logout", "/datos", "/invitacion", "/restablecer",
-    "/perfil", "/invitaciones", "/clientes", "/prestamos", "/pagos", "/ajustes"],
+    "/cambiar-clave", "/perfil", "/invitaciones", "/clientes", "/prestamos", "/pagos", "/ajustes"],
 };
 
 export default async function cartera(request) {

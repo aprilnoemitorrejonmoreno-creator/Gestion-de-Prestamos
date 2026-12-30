@@ -816,14 +816,6 @@ output {
 .entry input::-ms-reveal {
   display: none;
 }
-#reveal {
-  grid-column: auto;
-  color: #a7b9d5;
-  border: 0;
-  background: transparent;
-  padding: 14px;
-}
-#reveal:hover,
 .login .back-home:hover {
   color: var(--accent);
 }
@@ -903,7 +895,6 @@ output {
   .access-symbol {display: none}
   .login form {margin-top: 14px; gap: 12px}
   .entry input {padding: 11px 0}
-  #reveal {padding: 10px}
   .login .primary {padding: 11px}
 }
 @media (max-width: 1250px) {
@@ -1553,7 +1544,7 @@ output {
  background:#ffffffed;border-color:#d6e1f1;box-shadow:0 8px 22px #122e5509
 }
 [data-theme=light] .access-card{box-shadow:0 22px 52px #15345b14}
-[data-theme=light] .locked :is(p,#access-help,.welcome-top span,.entry,#reveal){color:#465e7b}
+[data-theme=light] .locked :is(p,#access-help,.welcome-top span,.entry){color:#465e7b}
 [data-theme=light] .locked :is(.login label,.entry input){color:var(--ink)}
 [data-theme=light] .entry{background:#f9fbff;border-color:#b7c9e0}
 [data-theme=light] .entry:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px #285caa20}
@@ -1612,22 +1603,25 @@ dialog:has(.kardex) { width:min(1080px,96%); }
 .identity b { overflow-wrap:anywhere; }
 
 .share-invite { padding:18px; margin:16px 0; border:1px solid var(--edge); border-radius:14px; }
-.share-invite textarea { width:100%; min-height:110px; margin-top:12px; font:inherit; color:inherit; background:transparent; }
-.share-invite code { display:block; font-size:1rem; user-select:all; overflow-wrap:anywhere; }
 
-#email-error:not(:empty) {
+:is(#email-error,#password-error):not(:empty) {
   margin-top: 7px;
   color: #ffb5ac;
   font-size: 14px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-#email-field .entry:has([aria-invalid="true"]) {
+:is(#email-field,#password-field) .entry:has([aria-invalid="true"]) {
   border-color: #ff9389;
   box-shadow: 0 0 0 3px #ff938923;
 }
-[data-theme=light] #email-error:not(:empty) { color: #a32e23; }
-[data-theme=light] #email-field .entry:has([aria-invalid="true"]) {
+[data-theme=light] :is(#email-error,#password-error):not(:empty) { color: #a32e23; }
+[data-theme=light] :is(#email-field,#password-field) .entry:has([aria-invalid="true"]) {
   border-color: #c63830;
   box-shadow: 0 0 0 3px #c638301a;
 }
+
+dialog #password-error:not(:empty) { color:#a32e23; }
+[data-theme=dark] dialog #password-error:not(:empty) { color:#ffb5ac; }
+dialog input[aria-invalid=true] { border-color:#c63830; }
+input[type=password]::-ms-reveal { display:none; }

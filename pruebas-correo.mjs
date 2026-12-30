@@ -15,6 +15,13 @@ try {
   for (const valor of [null, "", "  ", "nombre", "a@", "a@b", "@b.com", "a@b..com", "a@@b.com", "a b@c.com"]) {
     await assert.rejects(login(valor), { status: 400, message: errorCorreo });
   }
+  for (const path of ["/invitacion", "/restablecer", "/cambiar-clave"]) {
+    for (const password of ["", "abcdefg", "1234567", "abc1234", "😀".repeat(7)]) {
+      await assert.rejects(shared(path, { method: "POST", headers: {} }, { password }), {
+        status: 400, message: "La contraseña debe tener al menos 8 caracteres",
+      });
+    }
+  }
   assert.equal(solicitudes.length, 0);
   await assert.rejects(login("  ana+1@sub.dominio.com  "), { status: 401, message: errorAcceso });
   assert.equal(solicitudes.length, 1);

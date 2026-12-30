@@ -10,7 +10,7 @@ async function run() {
   const [site, mail, type] = process.argv.slice(2);
   const url = process.env.SUPABASE_URL?.trim();
   if (url !== "https://xeziebahqbdofcuhnmrf.supabase.co" ||
-      site !== "https://cartera-personal-bo.netlify.app")
+      site !== "https://prestagest.netlify.app")
     return stop("El sitio o el proyecto de Supabase no coincide con Cartera.");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) || !["invite","recovery"].includes(type))
     return stop("Revisa el correo y el tipo de enlace.");

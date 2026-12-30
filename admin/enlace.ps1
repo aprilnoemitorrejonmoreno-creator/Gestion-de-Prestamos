@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Sitio = $Sitio.TrimEnd("/")
 if ($Sitio -cnotmatch '^https://[a-z0-9-]+\.netlify\.app$') {throw "Revisa el dominio definitivo de Netlify."}
-if ($Sitio -ne "https://cartera-personal-bo.netlify.app") {throw "El sitio no corresponde a esta cartera."}
+if ($Sitio -ne "https://prestagest.netlify.app") {throw "El sitio no corresponde a esta cartera."}
 $landingResponse = Invoke-WebRequest -Uri "$Sitio/" -UseBasicParsing -MaximumRedirection 0
 if ($landingResponse.StatusCode -ne 200 -or $landingResponse.Content -notmatch '/app.js') {throw "La web no esta disponible."}
 $check = Invoke-WebRequest -Uri "$Sitio/invitacion" -Method Post -ContentType "application/json" -Body '{}' -SkipHttpErrorCheck

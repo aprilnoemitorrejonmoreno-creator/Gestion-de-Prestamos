@@ -89,6 +89,11 @@ function settings() {
     } catch (err) { form.querySelector("aside").textContent = err.message; }
     finally { button.disabled = false; }
   };
+  const change = document.createElement("button");
+  change.type = "button";
+  change.textContent = "Cambiar contraseña";
+  change.onclick = changePassword;
+  profile.append(change);
   if (data.puesto === 1) invitationPanel();
 }
 
@@ -129,12 +134,11 @@ function invitationPanel() {
     share.hidden = !link;
     share.replaceChildren();
     if (!link) return;
-    const message = "Entra en https://cartera-personal-bo.netlify.app/#acceso\nCorreo: " + link.label + "\nContraseña temporal: " + link.password + "\nEn tu primer ingreso escribe tu nombre y crea una contraseña personal. Válida por 60 minutos. No la reenvíes.";
+    const message = "Entra en https://prestagest.netlify.app/#acceso\nCorreo: " + link.label + "\nContraseña temporal: " + link.password + "\nEn tu primer ingreso escribe tu nombre y crea una contraseña personal. Válida por 60 minutos. No la reenvíes.";
     share.innerHTML = `<b>Invitación para ${esc(link.label)}</b>
-      <p>Contraseña temporal · 60 minutos · Un solo uso</p><code></code><p>Verifica la identidad antes de compartirla. Al salir de Ajustes dejará de mostrarse.</p>
+      <p>Contraseña temporal · 60 minutos · Un solo uso</p><p>Verifica la identidad antes de compartirla. Al salir de Ajustes dejará de mostrarse.</p>
       <div class="actions"><button type="button" class="primary">Compartir por WhatsApp</button>
       <button type="button">Copiar mensaje</button><button type="button">Ocultar</button></div>`;
-    share.querySelector("code").textContent = link.password;
     const [open, copy, hide] = share.querySelectorAll("button");
     open.onclick = () => {
       status.textContent = "Si WhatsApp no abre, copia el mensaje y pégalo en el chat privado.";
@@ -145,13 +149,7 @@ function invitationPanel() {
         await navigator.clipboard.writeText(message);
         status.textContent = "Mensaje copiado. Pégalo en su chat privado.";
       } catch {
-        status.textContent = "Selecciona y copia el mensaje.";
-        const field = document.createElement("textarea");
-        field.readOnly = true;
-        field.value = message;
-        share.querySelector("textarea")?.remove();
-        share.append(field);
-        field.select();
+        status.textContent = "Permite el acceso al portapapeles para copiar el mensaje.";
       }
     };
     hide.onclick = () => { showLink(null); status.textContent = ""; };
@@ -986,8 +984,6 @@ function accessCard() {
   const mail = svg(
     '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>',
   );
-  const eye =
-    '<path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>';
   const waves = Array.from(
     { length: 34 },
     (_, i) =>
@@ -1031,27 +1027,66 @@ function accessCard() {
         <div class="entry">${mail}<input id="account" required autocapitalize="none" spellcheck="false" type="email" name="email" autocomplete="username" placeholder="Tu correo electrónico"></div></div>
         <div id="password-field"><label for="pass">Contraseña</label>
         <div class="entry">${keyhole}<input id="pass" name="password" type="password" placeholder="Tu contraseña" required autocomplete="current-password">
-        <button id="reveal" type="button" aria-controls="pass" aria-label="Mostrar contraseña">${svg(eye)}</button></div></div>
+</div></div>
         <a class="forgot" href="#recuperar">¿Olvidaste tu contraseña?</a>
         <aside role="alert"></aside><button type="submit" class="primary">Ingresar ${icon("arrow")}</button>
       </form>
     </div>
   </div>
   </section>`;
-  const pass = q("#pass"),
-    toggle = q("#reveal");
-  function reveal(show) {
-    pass.type = show ? "text" : "password";
-    toggle.setAttribute(
-      "aria-label",
-      show ? "Ocultar contraseña" : "Mostrar contraseña",
-    );
-    toggle.innerHTML = svg(eye + (show ? '<path d="M3 3l18 18"/>' : ""));
-  }
-  toggle.onclick = () => reveal(pass.type === "password");
-  q("#login").addEventListener("reset", () => reveal(false));
   return q("#login");
 }
+function passwordRules(form, pass, confirmation) {
+  form.noValidate = true;
+  pass.minLength = 8;
+  const warning = document.createElement("div");
+  warning.id = "password-error";
+  warning.setAttribute("role","alert");
+  pass.setAttribute("aria-describedby",warning.id);
+  (pass.closest(".entry") || pass).after(warning);
+  function validate() {
+    const short = Array.from(pass.value).length < 8;
+    warning.textContent = short ? "La contraseña debe tener al menos 8 caracteres" : "";
+    pass.setAttribute("aria-invalid",String(short));
+    confirmation.setCustomValidity(confirmation.value === pass.value ? "" : "Las contraseñas no coinciden.");
+    return !short;
+  }
+  pass.addEventListener("blur",validate);
+  form.addEventListener("input", () => {
+    if (pass.value || warning.textContent) validate();
+  });
+  return () => {
+    if (!validate()) { pass.focus(); return false; }
+    return form.reportValidity();
+  };
+}
+
+function changePassword() {
+  modal("Cambiar contraseña", `<form>
+    <label class="wide">Contraseña actual<input name="actual" type="password" required autocomplete="current-password"></label>
+    <label class="wide">Nueva contraseña<input name="password" type="password" required autocomplete="new-password"></label>
+    <label class="wide">Confirma la nueva contraseña<input name="repetir" type="password" required autocomplete="new-password"></label>
+    <aside role="alert"></aside><button class="primary">Guardar contraseña</button></form>`);
+  const form = dlg.querySelector("form");
+  const fields = form.elements;
+  const valid = passwordRules(form, fields.password, fields.repetir);
+  dlg.addEventListener("close", () => form.reset(), {once:true});
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const button = form.querySelector("button");
+    const alert = form.querySelector("aside");
+    alert.textContent = "";
+    if (button.disabled || !valid()) return;
+    button.disabled = true;
+    try {
+      await postAccount("/cambiar-clave", {actual:fields.actual.value,password:fields.password.value});
+      if (dlg.open && form.isConnected)
+        modal("Contraseña actualizada", "<p>Usa tu nueva contraseña la próxima vez que ingreses.</p>");
+    } catch (err) { alert.textContent = err.message; }
+    finally { form.reset(); button.disabled = false; }
+  };
+}
+
 function recovery(token, invite, first = null) {
   const form = accessCard();
   const title = q(".access-card h1"),
@@ -1069,12 +1104,9 @@ function recovery(token, invite, first = null) {
   if (invite) q("#email-field").innerHTML = '<label for="nombre">Tu nombre</label><div class="entry"><input id="nombre" name="nombre" required minlength="2" maxlength="80" autocomplete="name" placeholder="Nombre y apellido"></div>';
   else q("#email-field").remove();
   q("#pass").autocomplete = "new-password";
-  q("#pass").minLength = 8;
   q("#password-field").insertAdjacentHTML("afterend",
     '<div><label for="confirm">Confirma la contraseña</label><div class="entry"><input id="confirm" type="password" required autocomplete="new-password" placeholder="Repite tu contraseña"></div></div>');
-  form.oninput = () => q("#confirm").setCustomValidity(
-    q("#confirm").value === q("#pass").value ? "" : "Las contraseñas no coinciden."
-  );
+  const valid = passwordRules(form, q("#pass"), q("#confirm"));
   q("#pass").placeholder = "Nueva contraseña";
   q("#password-field label").textContent = "Nueva contraseña";
   submit.textContent = invite ? "Crear contraseña" : "Guardar contraseña";
@@ -1091,6 +1123,7 @@ function recovery(token, invite, first = null) {
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
+    if (submit.disabled || !valid()) return;
     submit.disabled = true;
     const alert = form.querySelector("aside");
     alert.textContent = "";
@@ -1207,8 +1240,6 @@ async function realAccess() {
       submit.disabled = false;
       form.removeAttribute("aria-busy");
       form.elements.password.value = "";
-      if (form.elements.password.type === "text")
-        form.querySelector("#reveal").click();
     }
   };
 }

@@ -89,6 +89,9 @@ async function temporaryToken(url, apikey, correo, clave) {
 
 export async function shared(path, req, b, cents) {
   if (path === "/login" && !correoValido(b?.email)) fail(400, errorCorreo);
+  if (["/invitacion","/restablecer","/cambiar-clave"].includes(path) &&
+      (typeof b?.password !== "string" || Array.from(b.password).length < 8))
+    fail(400, "La contraseña debe tener al menos 8 caracteres");
   const key = req.headers.authorization?.replace(/^Bearer /, "");
   if (secret?.length !== 32) fail(503, "Falta configurar la sesión del servidor.");
   const url = process.env.SUPABASE_URL,
@@ -124,8 +127,6 @@ export async function shared(path, req, b, cents) {
       }
       if (typeof b.token !== "string" || !b.token || b.token.length > 512)
         fail(400, "El enlace no es válido. Solicita uno nuevo.");
-      if (typeof b.password !== "string" || b.password.length < 8)
-        fail(400, "Usa al menos 8 caracteres.");
       const nombre = String(b.nombre || "").trim().replace(/\s+/g, " ");
       if (invite && (nombre.length < 2 || nombre.length > 80))
         fail(400, "Escribe tu nombre (de 2 a 80 caracteres).");
@@ -190,6 +191,23 @@ export async function shared(path, req, b, cents) {
   }
   if (req.method === "GET" && path === "/datos") return snapshot(client);
   if (req.method !== "POST") fail(405, "Método no permitido.");
+  if (path === "/cambiar-clave") {
+    const {data: identity} = await client.auth.getUser();
+    if (!identity.user?.email || typeof b.actual !== "string" || !b.actual)
+      fail(400, "Ingresa tu contraseña actual.");
+    const check = createClient(url, token, {
+      auth: {persistSession:false, autoRefreshToken:false, detectSessionInUrl:false}
+    });
+    const {error} = await check.auth.signInWithPassword({ email:identity.user.email, password:b.actual });
+    if (error) fail(400, "No se pudo verificar la contraseña actual.");
+    try {
+      const result = await check.auth.updateUser({password:b.password, current_password:b.actual});
+      if (result.error) fail(400,"No se pudo guardar. Elige una contraseña diferente de la actual.");
+      return {ok:true};
+    } finally {
+      await check.auth.signOut({scope:"local"}).catch(() => {});
+    }
+  }
   if (path === "/perfil") {
     const nombre = String(b.nombre || "").trim().replace(/\s+/g, " ");
     if (nombre.length < 2 || nombre.length > 80) fail(400, "Revisa tu nombre.");

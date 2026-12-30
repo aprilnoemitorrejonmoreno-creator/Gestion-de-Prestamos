@@ -3,7 +3,7 @@
   "outputDirectory": "public",
   "rewrites": [
     {
-      "source": "/:route(login|logout|datos|recuperar|restablecer|invitacion|clientes|prestamos|pagos|ajustes)",
+      "source": "/:route(login|cambiar-clave|perfil|invitaciones|logout|datos|recuperar|restablecer|invitacion|clientes|prestamos|pagos|ajustes)",
       "destination": "/api/index?route=:route"
     }
   ],
