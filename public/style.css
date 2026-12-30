@@ -1785,3 +1785,23 @@ body:not(.locked) .invite input[aria-invalid="true"] {
   border-color:#d44b40;
   box-shadow:0 0 0 3px #d44b4021;
 }
+
+.entry .password-toggle {
+  flex:0 0 44px;
+  height:44px;
+  display:grid;
+  place-items:center;
+  margin-right:2px;
+  padding:0;
+  color:inherit;
+  background:transparent;
+  border:0;
+  border-radius:9px;
+}
+.entry .password-toggle:is(:hover,:focus-visible) {
+  background:color-mix(in srgb,currentColor 10%,transparent);
+}
+.entry .password-toggle:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+@media(max-width:380px){
+  #password-field .entry {gap:6px;padding-left:10px}
+}

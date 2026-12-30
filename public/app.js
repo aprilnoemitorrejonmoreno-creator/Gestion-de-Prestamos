@@ -1300,6 +1300,31 @@ async function api(path, options = {}) {
   }
   return response;
 }
+function addPasswordToggle(input) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "password-toggle";
+  button.setAttribute("aria-controls", input.id);
+  const update = () => {
+    const visible = input.type === "text";
+    const label = visible ? "Ocultar contraseña" : "Mostrar contraseña";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.innerHTML = `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"
+      fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      ${visible
+        ? '<path d="M3 3l18 18M9.5 5.3A11 11 0 0 1 12 5c6.5 0 10 7 10 7s-1 2-3.2 4M6 6.8C3.4 8.8 2 12 2 12s3.5 7 10 7c1.9 0 3.5-.5 5-1.4M10 10a3 3 0 0 0 4 4"/>'
+        : '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'}
+    </svg>`;
+  };
+  button.onclick = () => {
+    input.type = input.type === "password" ? "text" : "password";
+    update();
+  };
+  update();
+  input.after(button);
+}
+
 async function realAccess() {
   if (sessionStorage.getItem("carteraSession")) {
     try {
@@ -1318,6 +1343,7 @@ async function realAccess() {
   }
   const form = accessCard();
   const submit = form.querySelector("[type=submit]");
+  addPasswordToggle(form.elements.password);
   const email = form.elements.email;
   const alert = form.querySelector("aside");
   const validate = validateEmailField(email, q("#email-field"));
