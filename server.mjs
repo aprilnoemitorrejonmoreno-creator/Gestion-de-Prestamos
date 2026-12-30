@@ -16,22 +16,22 @@ createServer(async (req, res) => {
   }
   if (
     req.method === "GET" &&
-    ["/", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/correo.mjs"].includes(path)
+    ["/", "/cartera-social.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/correo.mjs"].includes(path)
   ) {
     res.setHeader(
       "Content-Type",
       {
         "/": "text/html",
+        "/cartera-social.png": "image/png",
         "/tema.js": "text/javascript",
         "/app.js": "text/javascript",
         "/correo.mjs": "text/javascript",
         "/calendario.mjs": "text/javascript",
         "/style.css": "text/css",
-      }[path] + "; charset=utf-8",
+      }[path] + (path.endsWith(".png") ? "" : "; charset=utf-8"),
     );
     const body = readFileSync(
       "public" + (path === "/" ? "/index.html" : path),
-      "utf8",
     );
     res.setHeader(
       "Content-Security-Policy",
