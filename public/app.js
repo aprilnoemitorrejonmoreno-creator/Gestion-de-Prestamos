@@ -1175,7 +1175,10 @@ function passwordRules(form, pass, confirmation) {
   warning.id = "password-error";
   warning.setAttribute("role","alert");
   pass.setAttribute("aria-describedby",warning.id);
-  (pass.closest(".entry") || pass).after(warning);
+  (pass.closest(".entry, .password-entry") || pass).after(warning);
+  if (form.elements.actual) addPasswordToggle(form.elements.actual, "contraseña actual");
+  addPasswordToggle(pass, "nueva contraseña");
+  addPasswordToggle(confirmation, "confirmación de contraseña");
   function validate() {
     const short = Array.from(pass.value).length < 8;
     warning.textContent = short ? "La contraseña debe tener al menos 8 caracteres" : "";
@@ -1195,17 +1198,19 @@ function passwordRules(form, pass, confirmation) {
 
 function changePassword() {
   modal("Cambiar contraseña", `<form>
-    <label class="wide">Contraseña actual<input name="actual" type="password" required autocomplete="current-password"></label>
-    <label class="wide">Nueva contraseña<input name="password" type="password" required autocomplete="new-password"></label>
-    <label class="wide">Confirma la nueva contraseña<input name="repetir" type="password" required autocomplete="new-password"></label>
-    <aside role="alert"></aside><button class="primary">Guardar contraseña</button></form>`);
+    ${[["actual","Contraseña actual"], ["password","Nueva contraseña"], ["repetir","Confirma la nueva contraseña"]]
+      .map(([name,label]) => `<div class="wide">
+        <label for="change-${name}">${label}</label>
+        <div class="password-entry"><input id="change-${name}" name="${name}" type="password" required autocomplete="${name === "actual" ? "current-password" : "new-password"}"></div>
+      </div>`).join("")}
+    <aside role="alert"></aside><button type="submit" class="primary">Guardar contraseña</button></form>`);
   const form = dlg.querySelector("form");
   const fields = form.elements;
   const valid = passwordRules(form, fields.password, fields.repetir);
   dlg.addEventListener("close", () => form.reset(), {once:true});
   form.onsubmit = async e => {
     e.preventDefault();
-    const button = form.querySelector("button");
+    const button = form.querySelector("[type=submit]");
     const alert = form.querySelector("aside");
     alert.textContent = "";
     if (button.disabled || !valid()) return;
@@ -1268,8 +1273,9 @@ function recovery(token, invite, first = null) {
       const result = await res.json();
       if (!res.ok) {
         alert.textContent = result.error;
-        form.elements.password.value = "";
-        q("#confirm").value = "";
+        const name = form.elements.nombre?.value;
+        form.reset();
+        if (form.elements.nombre) form.elements.nombre.value = name;
         if (!first) alert.insertAdjacentHTML("beforeend", ' <a href="#recuperar">Solicitar otro enlace</a>');
         return;
       }
@@ -1300,14 +1306,14 @@ async function api(path, options = {}) {
   }
   return response;
 }
-function addPasswordToggle(input) {
+function addPasswordToggle(input, description = "contraseña") {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "password-toggle";
   button.setAttribute("aria-controls", input.id);
   const update = () => {
     const visible = input.type === "text";
-    const label = visible ? "Ocultar contraseña" : "Mostrar contraseña";
+    const label = (visible ? "Ocultar " : "Mostrar ") + description;
     button.setAttribute("aria-label", label);
     button.title = label;
     button.innerHTML = `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"
@@ -1323,6 +1329,10 @@ function addPasswordToggle(input) {
   };
   update();
   input.after(button);
+  input.form.addEventListener("reset", () => {
+    input.type = "password";
+    update();
+  });
 }
 
 async function realAccess() {

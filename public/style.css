@@ -1786,7 +1786,7 @@ body:not(.locked) .invite input[aria-invalid="true"] {
   box-shadow:0 0 0 3px #d44b4021;
 }
 
-.entry .password-toggle {
+:is(.entry,.password-entry) .password-toggle {
   flex:0 0 44px;
   height:44px;
   display:grid;
@@ -1798,10 +1798,20 @@ body:not(.locked) .invite input[aria-invalid="true"] {
   border:0;
   border-radius:9px;
 }
-.entry .password-toggle:is(:hover,:focus-visible) {
+:is(.entry,.password-entry) .password-toggle:is(:hover,:focus-visible) {
   background:color-mix(in srgb,currentColor 10%,transparent);
 }
-.entry .password-toggle:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+:is(.entry,.password-entry) .password-toggle:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
 @media(max-width:380px){
   #password-field .entry {gap:6px;padding-left:10px}
+}
+
+.password-entry {position:relative;margin-top:6px;color:var(--mute)}
+.password-entry input {display:block;width:100%;padding-right:52px;min-height:48px;font-size:16px}
+body dialog .password-entry button.password-toggle {
+  position:absolute;right:0;top:50%;transform:translateY(-50%);
+  width:44px;border:0;color:var(--mute);background:transparent;
+}
+body dialog .password-entry button.password-toggle:is(:hover,:focus-visible) {
+  background:color-mix(in srgb,var(--blue) 10%,transparent);color:var(--blue)
 }
