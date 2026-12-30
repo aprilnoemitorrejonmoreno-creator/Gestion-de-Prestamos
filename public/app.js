@@ -703,7 +703,7 @@ function list() {
           : "Cliente|Total acordado|Pagado|Por pagar|Vencimiento|Estado|",
         rows,
       )
-    : `<div class="empty"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="#e7efff"/><g stroke="#285caa" stroke-width="2" fill="white"><rect x="18" y="14" width="28" height="36" rx="4"/><path d="M24 23h16M24 30h16M24 37h9"/></g></svg><h2>${empty ? (clients ? "Aún no hay clientes" : "Aún no hay préstamos") : "Sin resultados"}</h2><p>${empty ? (data.clientes.length ? "Crea un préstamo para consultar aquí sus cuotas y pagos." : "Registra tu primer cliente para empezar.") : "Prueba con otra búsqueda o filtro."}</p>${empty ? (data.clientes.length ? btn("crear", "Crear préstamo", "", "primary") : btn("nuevo", "Registrar cliente", "", "primary")) : ""}</div>`;
+    : `<div class="empty"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="#e9fbfd"/><g stroke="#006d70" stroke-width="2" fill="white"><rect x="18" y="14" width="28" height="36" rx="4"/><path d="M24 23h16M24 30h16M24 37h9"/></g></svg><h2>${empty ? (clients ? "Aún no hay clientes" : "Aún no hay préstamos") : "Sin resultados"}</h2><p>${empty ? (data.clientes.length ? "Crea un préstamo para consultar aquí sus cuotas y pagos." : "Registra tu primer cliente para empezar.") : "Prueba con otra búsqueda o filtro."}</p>${empty ? (data.clientes.length ? btn("crear", "Crear préstamo", "", "primary") : btn("nuevo", "Registrar cliente", "", "primary")) : ""}</div>`;
 }
 function modal(title, html) {
   dlg.innerHTML =
@@ -1051,16 +1051,16 @@ function ledgerGraphic() {
       `<path d="M0 ${255 + i * 3} C190 ${420 + i * 4} 330 ${-60 + i * 10} 610 ${110 + i * 6}"/>`,
   ).join("");
   return `<svg class="ledger" viewBox="0 0 600 420" fill="none" aria-hidden="true">
- <g stroke="#9bbadb" stroke-opacity=".25">${lines}</g>
- <g transform="rotate(-12 307 207)"><rect x="170" y="55" width="248" height="306" rx="26" fill="#304f73" stroke="#6081a4"/></g>
+ <g stroke="#61dace" stroke-opacity=".25">${lines}</g>
+ <g transform="rotate(-12 307 207)"><rect x="170" y="55" width="248" height="306" rx="26" fill="#13616d" stroke="#2a9a9a"/></g>
  <g transform="rotate(7 316 202)">
- <rect x="197" y="46" width="244" height="301" rx="23" fill="#f7f8fa"/>
- <rect x="226" y="77" width="47" height="47" rx="13" fill="#285caa"/>
+ <rect x="197" y="46" width="244" height="301" rx="23" fill="#f7f9fa"/>
+ <rect x="226" y="77" width="47" height="47" rx="13" fill="#006d70"/>
  <path d="M239 112V99m10 13V94m10 18V87" stroke="white" stroke-width="5"/>
- <path d="M292 94h102" stroke="#203e60" stroke-width="11" stroke-linecap="round"/>
- <path d="M292 111h68M235 157h165" stroke="#b8cadc" stroke-width="7" stroke-linecap="round"/>
- <g stroke-linecap="round" stroke-width="9" stroke="#c7d4e2">${[195, 238, 281].map((y) => `<path d="M271 ${y}h98"/><circle cx="241" cy="${y}" r="13" fill="#e0ebf9" stroke="none"/><path d="M235 ${y}l4 4 8-9" stroke="#285caa" stroke-width="3"/>`).join("")}</g></g>
- <circle cx="421" cy="304" r="57" fill="#101f34"/><circle cx="421" cy="304" r="49" fill="#edc58c"/><path d="m399 304 15 15 30-33" stroke="#101f34" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M292 94h102" stroke="#254d5b" stroke-width="11" stroke-linecap="round"/>
+ <path d="M292 111h68M235 157h165" stroke="#bbd2d9" stroke-width="7" stroke-linecap="round"/>
+ <g stroke-linecap="round" stroke-width="9" stroke="#c9dae0">${[195, 238, 281].map((y) => `<path d="M271 ${y}h98"/><circle cx="241" cy="${y}" r="13" fill="#e2f5f7" stroke="none"/><path d="M235 ${y}l4 4 8-9" stroke="#006d70" stroke-width="3"/>`).join("")}</g></g>
+ <circle cx="421" cy="304" r="57" fill="#0a263c"/><circle cx="421" cy="304" r="49" fill="#4ee4d1"/><path d="m399 304 15 15 30-33" stroke="#0a263c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
  </svg>`;
 }
 function presentation() {
