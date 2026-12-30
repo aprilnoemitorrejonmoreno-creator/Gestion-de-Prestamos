@@ -386,7 +386,7 @@ function startupError() {
     <div class="actions"><button class="primary" id="retry">Reintentar</button>
     ${sessionStorage.getItem("carteraSession") ? '<button id="exit">Cerrar sesión</button>' : ""}</div></div>`;
   q("#retry").onclick = () => location.reload();
-  if (q("#exit")) q("#exit").onclick = logoutReal;
+  if (q("#exit")) q("#exit").onclick = confirmLogout;
 }
 function shell(user, exit) {
   document.body.classList.remove("locked", "welcome");
@@ -413,6 +413,7 @@ function shell(user, exit) {
     q("[type=search]").focus();
   };
   document.onkeydown = (e) => {
+    if (q(".logout-confirm[open]")) return;
     if (e.key === "Escape") drawer(false);
     if (!dlg.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -1327,6 +1328,27 @@ async function realAccess() {
     }
   };
 }
+function confirmLogout() {
+  const prompt = document.createElement("dialog");
+  prompt.className = "logout-confirm";
+  prompt.setAttribute("aria-labelledby", "logout-title");
+  prompt.setAttribute("aria-describedby", "logout-note");
+  prompt.innerHTML = `
+    <div class="logout-icon">${icon("salir")}</div>
+    <h2 id="logout-title">¿Quieres cerrar sesión?</h2>
+    <p id="logout-note">Para volver a entrar, tendrás que iniciar sesión de nuevo.</p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Cancelar</button>
+      <button value="accept" class="primary">Aceptar</button>
+    </form>`;
+  prompt.onclose = () => {
+    prompt.remove();
+    if (prompt.returnValue === "accept") logoutReal();
+  };
+  document.body.append(prompt);
+  prompt.showModal();
+}
+
 async function logoutReal() {
   if (q("#shade")) drawer(false);
   const token = sessionStorage.getItem("carteraSession");
@@ -1349,13 +1371,14 @@ async function logoutReal() {
 }
 function showAccount(result) {
   data = result;
-  shell(data.nombre || "Mi cuenta", logoutReal);
+  shell(data.nombre || "Mi cuenta", confirmLogout);
   render();
   let busy = false;
   const refresh = async () => {
     if (
       page === "ajustes" || page === "perfil" ||
       busy ||
+      q(".logout-confirm[open]") ||
       dlg.open ||
       document.activeElement?.type === "search" ||
       document.hidden ||
@@ -1373,6 +1396,7 @@ function showAccount(result) {
         page !== "perfil" && page !== "ajustes" &&
         document.activeElement?.type !== "search" &&
         data === before &&
+        !q(".logout-confirm[open]") &&
         !dlg.open &&
         sessionStorage.getItem("carteraSession") &&
         JSON.stringify(data) !== JSON.stringify(next)
