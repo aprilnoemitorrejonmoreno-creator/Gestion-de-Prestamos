@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { dueDate, addDays } from "./public/calendario.mjs";
 // Sesión opaca para el navegador, compartida entre instancias de Vercel.
 const secret = process.env.SESSION_KEY
@@ -62,6 +62,30 @@ async function snapshot(client) {
     fail(403, "Esta cuenta no está autorizada para la cartera.");
   return expand(data);
 }
+// Una clave temporal nunca crea una sesión ni se almacena en texto claro.
+async function temporaryToken(url, apikey, correo, clave) {
+  if (!/^TMP-[A-Za-z0-9_-]{22}$/.test(clave)) return null;
+  const key = Buffer.from(clave.slice(4), "base64url");
+  if (key.toString("base64url") !== clave.slice(4)) return null;
+  const huella = createHash("sha256").update(key).digest("hex");
+  const r = await fetch(url + "/functions/v1/segunda-prestamista", {
+    method: "POST", headers: {apikey, "Content-Type":"application/json"},
+    body: JSON.stringify({accion:"comprobar",correo,huella}),
+  });
+  if (!r.ok) fail(503,"No se pudo comprobar la contraseña temporal.");
+  const {paquete} = await r.json();
+  if (!paquete) return null;
+  try {
+    const [digest,iv,hex] = paquete.split(".");
+    if (digest !== huella) return null;
+    const body = Buffer.from(hex,"hex");
+    const cipher = createDecipheriv("aes-128-gcm",key,Buffer.from(iv,"hex"));
+    cipher.setAAD(Buffer.from(correo));
+    cipher.setAuthTag(body.subarray(-16));
+    return Buffer.concat([cipher.update(body.subarray(0,-16)),cipher.final()]).toString();
+  } catch { return null; }
+}
+
 export async function shared(path, req, b, cents) {
   const key = req.headers.authorization?.replace(/^Bearer /, "");
   if (secret?.length !== 32) fail(503, "Falta configurar la sesión del servidor.");
@@ -81,8 +105,21 @@ export async function shared(path, req, b, cents) {
     },
   });
   if (["/login", "/restablecer", "/invitacion"].includes(path) && req.method === "POST") {
+    const correo = String(b.email || "").trim().toLowerCase();
+    if (path === "/login" && /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password).trim())) {
+      const valid = await temporaryToken(url,token,correo,String(b.password).trim());
+      if (!valid) fail(400,"La contraseña temporal no coincide, venció o ya se usó. Revisa el correo o pide una nueva.");
+      return { primerIngreso:true };
+    }
     if (path === "/restablecer" || path === "/invitacion") {
       const invite = path === "/invitacion";
+      if (invite && b.temporal) {
+        if (typeof b.temporal !== "string" || String(b.password).trim() === b.temporal ||
+            /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password).trim()))
+          fail(400,"Elige una contraseña personal diferente a la temporal.");
+        b.token = await temporaryToken(url, token, correo, b.temporal);
+        if (!b.token) fail(400,"Contraseña temporal inválida o vencida. Solicita otra.");
+      }
       if (typeof b.token !== "string" || !b.token || b.token.length > 512)
         fail(400, "El enlace no es válido. Solicita uno nuevo.");
       if (typeof b.password !== "string" || b.password.length < 8)

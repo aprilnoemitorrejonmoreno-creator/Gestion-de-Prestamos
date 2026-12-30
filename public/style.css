@@ -1610,3 +1610,7 @@ dialog:has(.kardex) { width:min(1080px,96%); }
 .invite .people { margin-bottom:12px; }
 .invite form button { justify-self:start; }
 .identity b { overflow-wrap:anywhere; }
+
+.share-invite { padding:18px; margin:16px 0; border:1px solid var(--edge); border-radius:14px; }
+.share-invite textarea { width:100%; min-height:110px; margin-top:12px; font:inherit; color:inherit; background:transparent; }
+.share-invite code { display:block; font-size:1rem; user-select:all; overflow-wrap:anywhere; }

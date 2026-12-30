@@ -111,29 +111,65 @@ function invitationPanel() {
   const panel = document.createElement("section");
   panel.className = "panel prefs invite";
   panel.innerHTML = `<h2>Invitar a la cartera</h2>
-    <p>La persona recibirá un correo para escribir su nombre y crear su contraseña. Al terminar podrá consultar y modificar toda la cartera.</p>
+    <p>Escribe el correo que usará para entrar. Comparte la contraseña temporal en privado. Al crear su propia contraseña podrá consultar y modificar toda la cartera.</p>
     <form><label class="wide">Correo de la persona invitada
     <input type="email" name="correo" autocomplete="off" required maxlength="254" placeholder="Correo electrónico"></label>
-    <button class="primary">Enviar invitación</button></form>
+    <button class="primary">Generar contraseña temporal</button></form>
     <p role="status" aria-live="polite"></p>
+    <div class="share-invite" hidden></div>
     <div class="people"></div><button type="button" data-action="estado">Actualizar lista</button>`;
   main.append(panel);
   const form = panel.querySelector("form");
   const status = panel.querySelector("[role=status]");
   const people = panel.querySelector(".people");
+  const share = panel.querySelector(".share-invite");
+
+  function showLink(link) {
+
+    share.hidden = !link;
+    share.replaceChildren();
+    if (!link) return;
+    const message = "Entra en https://cartera-personal-bo.netlify.app/#acceso\nCorreo: " + link.label + "\nContraseña temporal: " + link.password + "\nEn tu primer ingreso escribe tu nombre y crea una contraseña personal. Válida por 60 minutos. No la reenvíes.";
+    share.innerHTML = `<b>Invitación para ${esc(link.label)}</b>
+      <p>Contraseña temporal · 60 minutos · Un solo uso</p><code></code><p>Verifica la identidad antes de compartirla. Al salir de Ajustes dejará de mostrarse.</p>
+      <div class="actions"><button type="button" class="primary">Compartir por WhatsApp</button>
+      <button type="button">Copiar mensaje</button><button type="button">Ocultar</button></div>`;
+    share.querySelector("code").textContent = link.password;
+    const [open, copy, hide] = share.querySelectorAll("button");
+    open.onclick = () => {
+      status.textContent = "Si WhatsApp no abre, copia el mensaje y pégalo en el chat privado.";
+      location.href = "whatsapp://send?text=" + encodeURIComponent(message);
+    };
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(message);
+        status.textContent = "Mensaje copiado. Pégalo en su chat privado.";
+      } catch {
+        status.textContent = "Selecciona y copia el mensaje.";
+        const field = document.createElement("textarea");
+        field.readOnly = true;
+        field.value = message;
+        share.querySelector("textarea")?.remove();
+        share.append(field);
+        field.select();
+      }
+    };
+    hide.onclick = () => { showLink(null); status.textContent = ""; };
+  }
   let busy = false;
   async function request(accion, correo, version) {
     if (busy) return;
-    if (accion === "invitar" && !confirm("¿Enviar la invitación a " + correo + "? Al crear su contraseña tendrá acceso a toda la cartera.")) return;
+    if (accion === "invitar" && !confirm("¿Generar una contraseña temporal para " + correo + "? Al crear su contraseña tendrá acceso a toda la cartera.")) return;
     if (accion === "cancelar" && !confirm("¿Cancelar el acceso pendiente de " + correo + "?")) return;
     busy = true;
     panel.inert = true;
-    status.textContent = accion === "invitar" ? "Enviando invitación…" : "Consultando…";
+    status.textContent = accion === "invitar" ? "Generando contraseña…" : "Consultando…";
     try {
+      showLink(null);
       const result = await postAccount("/invitaciones", {accion, correo, version});
       people.innerHTML = result.pendientes.map(x => `<article>
-        <div><b>${esc(x.correo)}</b><small>${x.enviada ? "Pendiente de activación" : "Envío sin confirmar"}</small></div>
-        <div class="actions"><button data-action="invitar" data-version="${x.version}">Reenviar</button>
+        <div><b>${esc(x.correo)}</b><small>${x.enviada ? "Pendiente de activación" : "Pendiente"}</small></div>
+        <div class="actions"><button data-action="invitar" data-version="${x.version}">Nueva contraseña temporal</button>
         <button data-action="cancelar" data-version="${x.version}">Cancelar</button></div></article>`).join("") +
         result.activas.map(x => `<article><div><b>${esc(x.nombre || x.correo)}</b><small>${esc(x.correo)}</small></div><span>Activa</span></article>`).join("");
       people.onclick = e => {
@@ -142,8 +178,13 @@ function invitationPanel() {
         const x = result.pendientes.find(x => x.version === Number(action.dataset.version));
         if (x) request(action.dataset.action, x.correo, x.version);
       };
-      if (accion === "invitar") form.reset();
-      status.textContent = accion === "invitar" ? "Invitación enviada a " + correo :
+      if (accion === "invitar") {
+        form.reset();
+        if (!result.temporal) throw Error("No se recibió la contraseña temporal.");
+        showLink({label:correo,password:result.temporal});
+        delete result.temporal;
+      }
+      status.textContent = accion === "invitar" ? "Contraseña generada. No se envió ningún correo." :
         accion === "cancelar" ? "Invitación cancelada." :
         people.children.length ? "" : "Todavía no hay otras cuentas.";
     } catch (err) { status.textContent = err.message; }
@@ -982,7 +1023,7 @@ function accessCard() {
     <div class="access-card">
       <div class="access-symbol">${keyhole}</div>
       <h1>Te damos la bienvenida</h1>
-      <p id="access-help">Ingresa tus datos para consultar tu cartera.</p>
+      <p id="access-help">Si es tu primer ingreso, usa la contraseña temporal.</p>
       <form id="login">
         <div id="email-field"><label for="account">Correo electrónico</label>
         <div class="entry">${mail}<input id="account" required autocapitalize="none" spellcheck="false" type="email" name="email" autocomplete="username" placeholder="Tu correo electrónico"></div></div>
@@ -1009,16 +1050,16 @@ function accessCard() {
   q("#login").addEventListener("reset", () => reveal(false));
   return q("#login");
 }
-function recovery(token, invite) {
+function recovery(token, invite, first = null) {
   const form = accessCard();
   const title = q(".access-card h1"),
     help = q("#access-help"),
     submit = form.querySelector("[type=submit]");
   q(".forgot").remove();
-  title.textContent = invite ? "Crea tu cuenta" : token === null ? "Recuperar acceso" : "Nueva contraseña";
+  title.textContent = first ? "Primer ingreso" : invite ? "Crea tu cuenta" : token === null ? "Recuperar acceso" : "Nueva contraseña";
   help.textContent = token === null
     ? "Pide un enlace privado a quien administra los accesos de la cartera. Verifica tu identidad y no compartas el enlace."
-    : invite ? "Escribe tu nombre y elige una contraseña de al menos 8 caracteres." : "Elige una contraseña de al menos 8 caracteres.";
+    : first ? "Escribe tu nombre y crea una contraseña personal de al menos 8 caracteres para " + first.email : invite ? "Escribe tu nombre y elige una contraseña de al menos 8 caracteres." : "Elige una contraseña de al menos 8 caracteres.";
   if (token === null) {
     form.innerHTML = '<a class="return-login" href="#acceso">Volver a iniciar sesión</a>';
     return;
@@ -1055,20 +1096,21 @@ function recovery(token, invite) {
       const res = await fetch(invite ? "/invitacion" : "/restablecer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nombre: form.elements.nombre?.value.trim(), password: form.elements.password.value, token }),
+        body: JSON.stringify({ nombre: form.elements.nombre?.value.trim(), password: form.elements.password.value, token, ...first }),
       });
       const result = await res.json();
       if (!res.ok) {
         alert.textContent = result.error;
         form.elements.password.value = "";
         q("#confirm").value = "";
-        alert.insertAdjacentHTML("beforeend", ' <a href="#recuperar">Solicitar otro enlace</a>');
+        if (!first) alert.insertAdjacentHTML("beforeend", ' <a href="#recuperar">Solicitar otro enlace</a>');
         return;
       }
+      first = null;
       form.remove();
       title.textContent = invite ? "Contraseña creada" : "Contraseña actualizada";
       help.textContent = invite
-        ? "Tu acceso está activo. Entra con el correo de la invitación y tu contraseña."
+        ? "Tu acceso está activo. Entra con tu correo y tu nueva contraseña."
         : "Inicia sesión con tu correo y tu nueva contraseña.";
       back.focus();
     } catch {
@@ -1125,6 +1167,11 @@ async function realAccess() {
             : result.error;
         form.elements.password.focus();
         return;
+      }
+      if (result.primerIngreso) {
+        const first = {email:form.elements.email.value.trim(), temporal:form.elements.password.value.trim()};
+        form.elements.password.type = "password";
+        return recovery("", true, first);
       }
       sessionStorage.setItem("carteraSession", result.session);
       delete result.session;

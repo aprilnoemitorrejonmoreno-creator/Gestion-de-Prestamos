@@ -17,9 +17,9 @@ Las migraciones de supabase/migrations ya están aplicadas. La sesión de la apl
 
 En Ajustes > Mi perfil cada persona guarda el nombre que se muestra en el menú y en Auditoría. Al cambiarlo, los movimientos anteriores también muestran el nombre actual. El identificador del responsable no cambia.
 
-Solo la cuenta con puesto 1 puede invitar por correo. En Ajustes > Invitar a la cartera introduce el correo y confirma que la persona debe consultar y modificar los registros compartidos. La lista permite reenviar o cancelar mientras el alta siga pendiente. Cancelar evita que esa invitación habilite la cartera, aunque el correo ya esté enviado.
+Solo la cuenta con puesto 1 puede generar contraseñas temporales. En Ajustes introduce el correo que se usará como identificador de acceso. Comprueba personalmente la identidad de la destinataria, ya que el sistema no verifica que sea propietaria del buzón. Comparte el mensaje únicamente en su chat privado. La clave temporal es de un solo uso y vence a los 60 minutos como máximo. Si se extravía, cancela la invitación o genera otra clave.
 
-El enlace abre un formulario de nombre, contraseña y confirmación. Se requiere un correo invitado y confirmado, una contraseña guardada y el mismo identificador de Supabase Auth que figura en la invitación. El puesto se asigna automáticamente. No hay límite de dos cuentas. El script autorizar.sql queda reservado para la primera cuenta de una instalación nueva.
+En la pantalla de acceso se ingresa el correo y la clave temporal. La cartera permanece bloqueada hasta que la invitada escribe su nombre y elige una contraseña personal. Supabase verifica la invitación y la aplicación asigna el puesto automáticamente. El código de invitación se guarda cifrado y la clave temporal solo se muestra al generarla. No se necesita configurar SMTP.
 
 ## Datos y cálculos
 
@@ -31,15 +31,10 @@ Los datos se actualizan al guardar, al recuperar el foco y cada 30 segundos con 
 
 npm test verifica las políticas de acceso, los pagos, los saldos y la auditoría en memoria, sin escribir en Supabase.
 
-## Netlify y correo de Supabase
+## Netlify y Supabase
 
 Publica public/ y netlify/functions según netlify.toml. Configura SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY y SESSION_KEY (32 bytes aleatorios en hexadecimal, estables). No subas archivos .env ni claves administrativas. Las invitaciones se tramitan mediante la función de Supabase segunda-prestamista. Comprueba la sesión con Auth dentro de la función y limita el envío al puesto 1 en PostgreSQL. Al desplegarla configura verify_jwt en false para que el controlador valide el token con getUser.
 
-Configuración inicial en Supabase Auth:
-
-1. En URL Configuration, establece Site URL en https://cartera-personal-bo.netlify.app sin barra final y permite la URL de destino https://cartera-personal-bo.netlify.app/.
-2. Desactiva las altas públicas. Habilita el proveedor de correo, la confirmación de correo y configura un remitente SMTP para enviar a destinatarios externos al equipo de Supabase. Las credenciales del remitente solo se introducen en el panel de Supabase.
-3. En Email Templates > Invite user pega el contenido de supabase/templates/invite.html. El enlace debe contener #invitacion= seguido del TokenHash. La plantilla predeterminada no abre el formulario de Cartera.
-4. Comprueba el envío con una destinataria autorizada. No reenvíes enlaces privados ni los publiques.
+En Supabase Auth desactiva las altas públicas. Las invitaciones se generan en el servidor sin enviar mensajes de correo. No compartas claves administrativas ni las introduzcas en la aplicación.
 
 Para recuperar una cuenta ya habilitada, verifica la identidad de la titular y ejecuta admin/enlace.ps1 con -Tipo recovery en la PC administradora. No uses el generador local para altas nuevas.

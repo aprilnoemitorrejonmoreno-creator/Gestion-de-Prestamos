@@ -7,14 +7,21 @@ const fail = (error: string, status = 400) => reply({ error }, status);
 Deno.serve(async (request) => {
   if (request.method !== "POST") return fail("Método no permitido.", 405);
   const jwt = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
-  if (!jwt) return fail("Inicia sesión.", 401);
+
   try {
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
       { auth: { persistSession: false, autoRefreshToken: false } });
+    const { accion, correo, version, huella } = await request.json();
+    if (accion === "comprobar") {
+      if (typeof huella !== "string" || !/^[a-f0-9]{64}$/.test(huella) || typeof correo !== "string")
+        return fail("Clave inválida.");
+      const result = await admin.rpc("cartera_temporal", { correo_in:correo, huella });
+      return reply({ paquete:result.data || null });
+    }
+    if (!jwt) return fail("Inicia sesión.", 401);
     // Verifica el token con Auth antes de usar privilegios administrativos.
     const { data: { user }, error } = await admin.auth.getUser(jwt);
     if (error || !user || user.is_anonymous) return fail("Inicia sesión.", 401);
-    const { accion, correo, version } = await request.json();
     if (!["estado", "invitar", "cancelar"].includes(accion))
       return fail("Acción no válida.");
     const email = typeof correo === "string" ? correo.trim().toLowerCase() : "";
@@ -27,27 +34,33 @@ Deno.serve(async (request) => {
     });
     if (dbError) {
       if (dbError.message === "Sin permiso") return fail("Solo la primera prestamista puede gestionar invitaciones.", 403);
-      if (dbError.message === "Espera un minuto") return fail("Espera un minuto antes de reenviar la invitación.",429);
+      if (dbError.message === "Espera un minuto") return fail("Espera un minuto antes de generar otra clave.",429);
       if (dbError.message === "Correo no disponible") return fail("Ese correo no está disponible para una nueva invitación.");
       return fail("Actualiza el estado antes de continuar.",409);
     }
     if (accion !== "invitar") return reply(data);
-    // Supabase entrega el enlace al buzón. La administradora nunca recibe el token.
-    const { data: invited, error: authError } = await admin.auth.admin.inviteUserByEmail(email, {
-      redirectTo: "https://cartera-personal-bo.netlify.app/",
-    });
-    if (authError || invited?.user?.email?.toLowerCase() !== email) {
+    const { data: invited, error: authError } = await admin.auth.admin.generateLink({type:"invite", email});
+    const token = invited?.properties?.hashed_token;
+    if (authError || !token || invited.user.email?.toLowerCase() !== email) {
       await admin.rpc("cartera_invitaciones", {
         actor_id:user.id, accion:"fallo", correo_in:email, version_in:data.version,
       });
-      if (authError?.status === 429) return fail("Se alcanzó el límite temporal de correos. Inténtalo más tarde.",429);
-      return fail("Supabase no confirmó el envío. Revisa la dirección y la configuración de correo SMTP.",409);
+      return fail("No se pudo crear la contraseña temporal. Revisa el correo y el estado de la cuenta.",409);
     }
-    const result = await admin.rpc("cartera_invitaciones", {
-      actor_id:user.id, accion:"vincular", correo_in:email, version_in:data.version, invitada_id:invited.user.id,
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt"]);
+    const encoder = new TextEncoder();
+    const cipher = await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(email)},key,encoder.encode(token));
+    const hex = (a: ArrayBuffer) => Array.from(new Uint8Array(a),b=>b.toString(16).padStart(2,"0")).join("");
+    const digest = hex(await crypto.subtle.digest("SHA-256", bytes));
+    const packet = digest + "." + hex(iv.buffer) + "." + hex(cipher);
+    const result = await admin.rpc("cartera_emitir", {
+      actor_id:user.id, correo_in:email, version_in:data.version, invitada_id:invited.user.id, paquete_in:packet,
     });
-    if (result.error) return fail("El correo salió pero el acceso no quedó vinculado. Actualiza el estado.",409);
-    return reply(result.data);
+    if (result.error) return fail("Actualiza la lista y genera otra clave.",409);
+    const temporal = "TMP-" + btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
+    return reply({ ...result.data, temporal });
   } catch {
     return fail("No se pudo gestionar la invitación.",503);
   }
