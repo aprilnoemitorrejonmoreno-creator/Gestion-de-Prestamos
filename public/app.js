@@ -44,7 +44,7 @@ function userMessage(error) {
 function settings() {
   const prefs = data.ajustes;
   form(
-    "Ajustes del negocio",
+    "Parámetros del negocio",
     "ajustes",
     `
  <label class="wide">Forma de pago inicial<select name="plan">${paymentOptions}</select></label>
@@ -107,7 +107,7 @@ function myProfile() {
     </section>
     <section class="panel profile-log"><div class="row"><h2>${icon("auditoria")}Mi actividad reciente</h2>${btn("auditoria","Ver auditoría")}</div>
       ${recent.length ? recent.map(x => `<div class="profile-event">
-        <span>${{INSERT:"Registro",UPDATE:"Actualización",DELETE:"Baja"}[x.accion] || "Cambio"} en ${esc(x.tabla.replace("cartera_", "").replaceAll("_"," "))}${x.registro ? " #" + esc(x.registro) : ""}</span>
+        <span>${{INSERT:"Registro",UPDATE:"Actualización",DELETE:"Baja"}[x.accion] || "Cambio"} en ${esc(activityLabel(x.tabla))}${x.registro ? " #" + esc(x.registro) : ""}</span>
         <time>${stamp(x.momento)}</time></div>`).join("") :
         "<p>No hay cambios tuyos entre los últimos 100 registros de Auditoría.</p>"}
     </section>`;
@@ -171,7 +171,7 @@ function invitationPanel() {
     if (!link) return;
     const message = "Entra en https://prestagest.netlify.app/#acceso\nCorreo: " + link.label + "\nContraseña temporal: " + link.password + "\nEn tu primer ingreso escribe tu nombre y crea una contraseña personal. Válida por 60 minutos. No la reenvíes.";
     share.innerHTML = `<b>Invitación para ${esc(link.label)}</b>
-      <p>Contraseña temporal · 60 minutos · Un solo uso</p><p>Verifica la identidad antes de compartirla. Al salir de Ajustes dejará de mostrarse.</p>
+      <p>Contraseña temporal · 60 minutos · Un solo uso</p><p>Verifica la identidad antes de compartirla. Al salir de Parámetros dejará de mostrarse.</p>
       <div class="actions"><button type="button" class="primary">Compartir por WhatsApp</button>
       <button type="button">Copiar mensaje</button><button type="button">Ocultar</button></div>`;
     const [open, copy, hide] = share.querySelectorAll("button");
@@ -335,7 +335,7 @@ const pages = {
   inicio: "Préstamos",
   pagos: "Pagos",
   auditoria: "Auditoría",
-  ajustes: "Ajustes",
+  ajustes: "Parámetros",
   perfil: "Mi perfil",
 };
 const paths = {
@@ -500,6 +500,11 @@ function dashboard() {
     `<div class="duo">${panel("Cuotas por cobrar", "inicio", pending)}${panel("Últimos pagos", "pagos", latest.length ? latest.map((x) => `<button class="movement" data-a="ver" data-id="${x.prestamo}"><span class="avatar">${icon("pagos")}</span><span>${esc(x.c.nombre)}<small>${date(x.fecha)} · #${x.prestamo}</small></span><b>${money(x.importe)}</b></button>`).join("") : blank("Sin pagos", "Aquí aparecerán los abonos registrados."))}</div>`
   );
 }
+function activityLabel(table) {
+  const label = table.replace("cartera_", "");
+  return label === "ajustes" ? "parámetros" : label.replaceAll("_", " ");
+}
+
 function audit() {
   const rows = (data.actividad || []).map((x) => [
     new Date(x.momento).toLocaleString("es-BO", { timeZone: "America/La_Paz" }),
@@ -510,7 +515,7 @@ function audit() {
         : "Administración",
     { INSERT: "Registro", UPDATE: "Actualización", DELETE: "Baja" }[x.accion] ||
       "Cambio",
-    esc(x.tabla.replace("cartera_", "")) +
+    esc(activityLabel(x.tabla)) +
       (x.registro ? " #" + esc(x.registro) : ""),
   ]);
   return `<section class="panel"><div class="heading"><h2>Actividad reciente</h2><p>Últimos 100 cambios · Hora de Bolivia</p></div>${rows.length ? table("Fecha y hora|Responsable|Acción|Registro", rows) : blank("Sin actividad registrada", "Los cambios de la cartera aparecerán aquí.")}</section>`;
@@ -758,7 +763,7 @@ const input = (
 ) => `<label>${title}<input name="${name}" type="${type}" ${attrs}></label>`;
 const amount = 'required min="0.01" step="0.01"';
 function form(title, path, html, id) {
-  const markup = `<form>${html}<aside role="alert"></aside><button class="primary">${path === "ajustes" ? "Guardar ajustes" : "Guardar"}</button></form>`;
+  const markup = `<form>${html}<aside role="alert"></aside><button class="primary">${path === "ajustes" ? "Guardar parámetros" : "Guardar"}</button></form>`;
   if (path === "ajustes")
     main.insertAdjacentHTML(
       "beforeend",
@@ -812,7 +817,7 @@ function form(title, path, html, id) {
         clearTimeout(timer);
         q("output").hidden = false;
         q("output").textContent =
-          path === "ajustes" ? "Ajustes guardados" : "Cliente registrado";
+          path === "ajustes" ? "Parámetros guardados" : "Cliente registrado";
         timer = setTimeout(() => (q("output").hidden = true), 2400);
       }
     } catch (err) {
