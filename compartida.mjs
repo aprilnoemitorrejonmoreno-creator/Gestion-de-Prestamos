@@ -61,7 +61,11 @@ async function snapshot(client) {
     );
   if (!data?.puesto)
     fail(403, "Esta cuenta no está autorizada para la cartera.");
-  return expand(data);
+  const { data: { session } } = await client.auth.getSession();
+  const user = session?.user;
+  return { ...expand(data), cuenta: {
+    correo: user?.email, desde: user?.created_at, ingreso: user?.last_sign_in_at,
+  } };
 }
 // Una clave temporal nunca crea una sesión ni se almacena en texto claro.
 async function temporaryToken(url, apikey, correo, clave) {

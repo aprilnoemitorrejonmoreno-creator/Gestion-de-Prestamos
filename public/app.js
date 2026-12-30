@@ -75,11 +75,36 @@ function settings() {
 
 function myProfile() {
   const profile = document.createElement("section");
-  profile.className = "panel prefs my-profile";
-  profile.innerHTML = `<h2>Datos personales</h2><form><label class="wide">Tu nombre
+  const {correo, desde, ingreso} = data.cuenta || {};
+  const name = data.nombre || "Mi cuenta";
+  const initials = name.trim().split(/\s+/).slice(0,2).map(w => w[0]).join("").toUpperCase();
+  const stamp = (date, time = true) => new Date(date).toLocaleString("es-BO", {
+    timeZone:"America/La_Paz", dateStyle:"medium", timeStyle:time ? "short" : undefined
+  });
+  const recent = (data.actividad || []).filter(x => x.puesto === data.puesto).slice(0,3);
+  profile.className = "my-profile";
+  profile.innerHTML = `
+    <div class="profile-banner">
+      <strong>${esc(initials)}</strong>
+      <div><h2>${esc(name)}</h2>${esc(correo || "")}</div>
+      <span>Sesión activa</span>
+    </div>
+    <section class="panel"><h2>${icon("perfil")}Datos personales</h2>
+    <form><label>Nombre visible
     <input name="nombre" autocomplete="name" required minlength="2" maxlength="80" value="${esc(data.nombre || "")}"></label>
-    <p>Este nombre aparecerá en el menú y en Auditoría.</p>
-    <button class="primary">Guardar nombre</button><aside role="status"></aside></form>`;
+    <p>Así aparecerá tu nombre en el menú y en Auditoría.</p>
+    <div class="profile-save"><button class="primary">Guardar nombre</button><aside role="status"></aside></div></form></section>
+    <section class="panel"><h2>${icon("shield")}Seguridad y acceso</h2>
+      <dl>${desde ? `<div><dt>Cuenta creada</dt><dd>${stamp(desde,false)}</dd></div>` : ""}
+      ${ingreso ? `<div><dt>Último ingreso · Bolivia</dt><dd>${stamp(ingreso)}</dd></div>` : ""}</dl>
+      <button type="button" class="profile-password">Cambiar contraseña</button>
+    </section>
+    <section class="panel profile-log"><div class="row"><h2>${icon("auditoria")}Mi actividad reciente</h2>${btn("auditoria","Ver auditoría")}</div>
+      ${recent.length ? recent.map(x => `<div class="profile-event">
+        <span>${{INSERT:"Registro",UPDATE:"Actualización",DELETE:"Baja"}[x.accion] || "Cambio"} en ${esc(x.tabla.replace("cartera_", "").replaceAll("_"," "))}${x.registro ? " #" + esc(x.registro) : ""}</span>
+        <time>${stamp(x.momento)}</time></div>`).join("") :
+        "<p>No hay cambios tuyos entre los últimos 100 registros de Auditoría.</p>"}
+    </section>`;
   main.append(profile);
   profile.querySelector("form").onsubmit = async e => {
     e.preventDefault();
@@ -90,17 +115,15 @@ function myProfile() {
     try {
       data = await postAccount("/perfil", {nombre:form.elements.nombre.value.trim()});
       updateIdentity();
-      form.querySelector("aside").classList.add("saved");
-      form.elements.nombre.value = data.nombre;
-      form.querySelector("aside").textContent = "Nombre guardado.";
+      profile.remove();
+      myProfile();
+      const notice = main.querySelector(".profile-save aside");
+      notice.classList.add("saved");
+      notice.textContent = "Nombre guardado.";
     } catch (err) { form.querySelector("aside").textContent = err.message; }
     finally { button.disabled = false; }
   };
-  const change = document.createElement("button");
-  change.type = "button";
-  change.textContent = "Cambiar contraseña";
-  change.onclick = changePassword;
-  profile.append(change);
+  profile.querySelector(".profile-password").onclick = changePassword;
 }
 
 function updateIdentity() {
@@ -317,6 +340,7 @@ const paths = {
   pagos: "M3 6h18v13H3z M3 10h18 M7 15h4",
   auditoria: "M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
   ajustes: "M3 7h4m4 0h10 M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z",
+  shield: "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-5",
   perfil: "M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1",
   salir: "M10 3H4v18h6 M9 12h12m-5-5 5 5-5 5",
   menu: "M3 6h18 M3 12h18 M3 18h18",
@@ -489,7 +513,7 @@ function render() {
       ? btn("elegir", "+ Registrar pago", "", "primary")
       : "",
   };
-  main.innerHTML = `<div class="row title"><div><h1>${pages[page]}</h1><p>${today}</p></div><div class="actions">${actions[page] || ""}</div></div>`;
+  main.innerHTML = `<div class="row title"><div><h1>${pages[page]}</h1><p>${page === "perfil" ? "Administra tus datos y la seguridad de tu cuenta." : today}</p></div><div class="actions">${actions[page] || ""}</div></div>`;
   if (page === "resumen") {
     main.insertAdjacentHTML("beforeend", dashboard());
     return;
