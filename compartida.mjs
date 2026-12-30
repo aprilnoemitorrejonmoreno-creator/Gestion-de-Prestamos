@@ -57,7 +57,7 @@ async function snapshot(client) {
   if (error)
     fail(
       error.code === "PGRST303" ? 401 : 503,
-      "No se pudo consultar la cartera. Revisa la conexión y la migración.",
+      "No se pudo consultar la cartera. Vuelve a intentarlo en unos minutos.",
     );
   if (!data?.puesto)
     fail(403, "Esta cuenta no está autorizada para la cartera.");
@@ -97,7 +97,7 @@ export async function shared(path, req, b, cents) {
       (typeof b?.password !== "string" || Array.from(b.password).length < 8))
     fail(400, "La contraseña debe tener al menos 8 caracteres");
   const key = req.headers.authorization?.replace(/^Bearer /, "");
-  if (secret?.length !== 32) fail(503, "Falta configurar la sesión del servidor.");
+  if (secret?.length !== 32) fail(503, "La aplicación no está disponible en este momento. Inténtalo más tarde.");
   const url = process.env.SUPABASE_URL,
     token = process.env.SUPABASE_PUBLISHABLE_KEY;
   if (
@@ -105,7 +105,7 @@ export async function shared(path, req, b, cents) {
     !token?.startsWith("sb_publishable_") ||
     !/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url)
   )
-    fail(503, "Falta configurar Supabase en el servidor.");
+    fail(503, "La aplicación no está disponible en este momento. Inténtalo más tarde.");
   const client = createClient(url, token, {
     auth: {
       persistSession: false,

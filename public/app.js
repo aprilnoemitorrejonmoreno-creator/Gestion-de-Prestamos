@@ -35,6 +35,12 @@ const methods = {
   interes: "Intereses primero",
 };
 const paymentOptions = `<option value="single">Pago único</option><option value="weekly">Cuotas semanales</option><option value="fortnight">Cuotas quincenales (15 días)</option><option value="monthly">Cuotas mensuales</option>`;
+function userMessage(error) {
+  if (error instanceof TypeError || error instanceof SyntaxError || error instanceof DOMException)
+    return "No se pudo completar la solicitud. Revisa tu conexión y vuelve a intentarlo.";
+  return error.message;
+}
+
 function settings() {
   const prefs = data.ajustes;
   form(
@@ -50,8 +56,7 @@ function settings() {
  )
    .map(([k, v]) => `<option value="${k}">${v}</option>`)
    .join("")}</select></label>
- <p id="rule"></p><p>La tolerancia y el reparto se aplican también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>
- <p>Todas las cuentas comparten estos ajustes. Se guardan en Supabase.</p>`,
+ <p id="rule"></p><p>La tolerancia y el reparto se aplican también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>`,
   );
   const f = main.querySelector("form");
   for (const key of ["plan", "metodo"]) f.elements[key].value = prefs[key];
@@ -120,7 +125,7 @@ function myProfile() {
       const notice = main.querySelector(".profile-save aside");
       notice.classList.add("saved");
       notice.textContent = "Nombre guardado.";
-    } catch (err) { form.querySelector("aside").textContent = err.message; }
+    } catch (err) { form.querySelector("aside").textContent = userMessage(err); }
     finally { button.disabled = false; }
   };
   profile.querySelector(".profile-password").onclick = changePassword;
@@ -214,7 +219,7 @@ function invitationPanel() {
       status.textContent = accion === "invitar" ? "Contraseña generada. No se envió ningún correo." :
         accion === "cancelar" ? "Invitación cancelada." :
         people.children.length ? "" : "Todavía no hay otras cuentas.";
-    } catch (err) { status.textContent = err.message; }
+    } catch (err) { status.textContent = userMessage(err); }
     finally { busy = false; panel.inert = false; }
   }
   form.onsubmit = e => { e.preventDefault(); request("invitar", form.elements.correo.value.trim()); };
@@ -809,7 +814,7 @@ function form(title, path, html, id) {
         timer = setTimeout(() => (q("output").hidden = true), 2400);
       }
     } catch (err) {
-      f.querySelector("aside").textContent = err.message;
+      f.querySelector("aside").textContent = userMessage(err);
       f.querySelector("button").disabled = false;
     }
   };
@@ -1155,7 +1160,7 @@ function changePassword() {
       await postAccount("/cambiar-clave", {actual:fields.actual.value,password:fields.password.value});
       if (dlg.open && form.isConnected)
         modal("Contraseña actualizada", "<p>Usa tu nueva contraseña la próxima vez que ingreses.</p>");
-    } catch (err) { alert.textContent = err.message; }
+    } catch (err) { alert.textContent = userMessage(err); }
     finally { form.reset(); button.disabled = false; }
   };
 }
@@ -1223,7 +1228,7 @@ function recovery(token, invite, first = null) {
       back.focus();
     } catch {
       alert.textContent =
-        "No se pudo conectar al servidor. Inténtalo de nuevo.";
+        "No se pudo conectar. Revisa tu conexión e inténtalo de nuevo.";
     } finally {
       submit.disabled = false;
     }
@@ -1312,7 +1317,7 @@ async function realAccess() {
       showAccount(result);
     } catch {
       form.querySelector("aside").textContent =
-        "No se pudo conectar al servidor. Inténtalo de nuevo.";
+        "No se pudo conectar. Revisa tu conexión e inténtalo de nuevo.";
     } finally {
       submit.disabled = false;
       form.removeAttribute("aria-busy");
