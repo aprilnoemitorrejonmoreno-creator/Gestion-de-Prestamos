@@ -1,0 +1,1117 @@
+const q = (s) => document.querySelector(s),
+  main = q("main"),
+  dlg = q("dialog");
+let data,
+  clients = false,
+  filter = "Todos",
+  term = "",
+  timer;
+const esc = (v) =>
+  String(v)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const money = (v) =>
+  (v / 100).toLocaleString("es-BO", {
+    style: "currency",
+    currency: "BOB",
+    currencyDisplay: "code",
+  });
+const date = (s) => (s ? s.split("-").reverse().join("/") : "—");
+const client = (id) => data.clientes.find((c) => c.id === id);
+const sum = (arr, k) => arr.reduce((s, x) => s + x[k], 0);
+const btn = (a, label, id = "", cl = "") =>
+  `<button type="button" class="${cl}" data-a="${a}" data-id="${id}">${label}</button>`;
+const statusOf = (p) =>
+  !p.saldo ? "Pagado" : p.vencido ? "Atrasado" : "Al día";
+const matches = (p, key) => key === "Todos" || statusOf(p) === key;
+const badge = (p) =>
+  `<span class="badge ${!p.saldo ? "Pagado" : p.vencido ? "Atrasado" : "Activo"}"><i class="dot"></i>${statusOf(p)}</span>`;
+let dueDate;
+const methods = {
+  proporcional: "Reparto proporcional",
+  capital: "Capital primero",
+  interes: "Intereses primero",
+};
+const paymentOptions = `<option value="single">Pago único</option><option value="weekly">Cuotas semanales</option><option value="fortnight">Cuotas quincenales (15 días)</option><option value="monthly">Cuotas mensuales</option>`;
+function settings() {
+  const prefs = data.ajustes;
+  form(
+    "Ajustes del negocio",
+    "ajustes",
+    `
+ <label class="wide">Forma de pago inicial<select name="plan">${paymentOptions}</select></label>
+ <p>Puedes cambiar la forma de pago y el interés en cada préstamo.</p>
+ <label class="wide">Días de tolerancia<input name="dias" type="number" required min="0" max="365" value="${prefs.dias}"></label>
+ <p id="example"></p>
+ <label class="wide">Distribución de pagos<select name="metodo">${Object.entries(
+   methods,
+ )
+   .map(([k, v]) => `<option value="${k}">${v}</option>`)
+   .join("")}</select></label>
+ <p id="rule"></p><p>La tolerancia y el reparto se aplican también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>
+ <p>Ambas cuentas comparten estos ajustes. Se guardan en Supabase.</p>`,
+  );
+  const f = main.querySelector("form");
+  for (const key of ["plan", "metodo"]) f.elements[key].value = prefs[key];
+  f.oninput = () => {
+    const days = Number(f.dias.value);
+    q("#example").textContent = f.dias.validity.valid
+      ? `Si vence hoy y queda saldo, figurará como atrasado desde el ${date(addDays(data.hoy, days + 1))}.`
+      : "";
+    q("#rule").textContent = {
+      proporcional:
+        "Cada pago se divide en la misma proporción que el capital y los intereses acordados.",
+      capital:
+        "Primero se recupera todo el capital. El resto se aplica a intereses.",
+      interes:
+        "Primero se cubren los intereses acordados. El resto se aplica al capital.",
+    }[f.metodo.value];
+  };
+  f.oninput();
+}
+let addDays;
+const plan = (p) =>
+  p.cuotas.length === 1
+    ? "Pago único"
+    : p.cuotas.length +
+      " cuotas " +
+      ({ weekly: "semanales", fortnight: "quincenales (15 días)" }[p.plan] ||
+        "mensuales");
+const agreed = (p) => sum(p.cuotas, "importe");
+// Redondear sobre el acumulado evita perder centavos con pagos pequeños.
+function interestAt(total, capital, paid) {
+  if (data?.ajustes?.metodo === "capital") return Math.max(0, paid - capital);
+  if (data?.ajustes?.metodo === "interes")
+    return Math.min(total - capital, paid);
+  const base = BigInt(total);
+  return Number((BigInt(paid) * BigInt(total - capital) + base / 2n) / base);
+}
+function splitPayments(p) {
+  const total = agreed(p);
+  let paid = 0,
+    previous = 0;
+  return p.pagos.map((x) => {
+    paid += x.importe;
+    const accumulated = interestAt(total, p.capital, paid);
+    const interest = accumulated - previous;
+    previous = accumulated;
+    return { ...x, interest, principal: x.importe - interest };
+  });
+}
+function totals(loans, overview = false) {
+  const capital = sum(loans, "capital");
+  const total = loans.reduce((n, p) => n + agreed(p), 0);
+  const paid = sum(loans, "abonado");
+  const earned = loans.reduce(
+    (n, p) => n + interestAt(agreed(p), p.capital, p.abonado),
+    0,
+  );
+  const recovered = paid - earned;
+  const column = (
+    label,
+    value,
+    key1,
+    v1,
+    key2,
+    v2,
+    highlight = false,
+  ) => `<div class="portion"><small>${label}${overview ? icon(highlight ? "pagos" : label === "Total acordado" ? "inicio" : "clock") : ""}</small><b>${money(value)}</b>
+ <div class="parts"><span>${key1}<strong>${money(v1)}</strong></span><span class="${highlight ? "earned" : ""}">${key2}<strong>${money(v2)}</strong></span></div></div>`;
+  return `<div class="${overview ? "summary" : "balances"}">
+ ${column("Total acordado", total, "Capital prestado", capital, "Intereses pactados", total - capital)}
+ ${column(overview ? "Total cobrado" : "− Pagado", paid, "Capital recuperado", recovered, "Intereses cobrados", earned, true)}
+ ${column(overview ? "Saldo por cobrar" : "= Por pagar", total - paid, "Capital pendiente", capital - recovered, "Intereses pendientes", total - capital - earned)}
+ <div class="breakdown">${methods[data?.ajustes?.metodo || "proporcional"]} · Desglose estimado. Los intereses cobrados son ingresos antes de gastos.</div>
+ </div>`;
+}
+function paymentDate(x) {
+  return (
+    date(x.fecha) + (x.nota ? `<small class="note">${esc(x.nota)}</small>` : "")
+  );
+}
+function profile(c) {
+  const loans = data.prestamos.filter((p) => p.cliente === c.id);
+  const payments = loans
+    .flatMap(splitPayments)
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+  modal(
+    esc(c.nombre),
+    `<p>Documento ${esc(c.documento)} · Teléfono ${esc(c.telefono) || "sin registrar"}</p>
+ ${totals(loans)}
+ <div class="actions">${btn("libro", "Kardex del cliente", c.id)}</div>
+ <div class="row"><h3>Préstamos (${loans.length})</h3>${btn("crear", "+ Nuevo préstamo", c.id, "primary")}</div>
+ ${
+   loans
+     .map(
+       (
+         p,
+       ) => `<article><div class="row"><b>#${p.id} · ${date(p.inicio)} · Total ${money(agreed(p))}</b>${badge(p)}</div>
+ <p>${plan(p)} · Pagado ${money(p.abonado)} · Falta ${money(p.saldo)}</p>
+ <div class="actions">${btn("ver", "Ver detalle", p.id)}${p.saldo ? btn("pagar", "Registrar pago", p.id) : ""}</div></article>`,
+     )
+     .join("") || "<p>Sin préstamos registrados.</p>"
+ }
+ <h3>Historial de pagos</h3>${
+   payments.length
+     ? table(
+         "Fecha|Préstamo|Pagado|Capital|Interés",
+         payments.map((x) => [
+           paymentDate(x),
+           btn("ver", "#" + x.prestamo, x.prestamo),
+           money(x.importe),
+           money(x.principal),
+           money(x.interest),
+         ]),
+       )
+     : "Sin pagos registrados"
+ }`,
+  );
+}
+function table(heads, body) {
+  const names = heads.split("|");
+  return `<div class="box"><table><thead><tr>${names.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body.map((row) => `<tr>${row.map((v, i) => `<td data-label="${names[i]}">${v}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+const pages = {
+  resumen: "Resumen",
+  clientes: "Clientes",
+  inicio: "Préstamos",
+  pagos: "Pagos",
+  auditoria: "Auditoría",
+  ajustes: "Ajustes",
+};
+const paths = {
+  resumen: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  clientes:
+    "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M8.5 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M16 4a4 4 0 0 1 0 7 M18 15q4 1 4 6",
+  inicio: "M6 3h9l4 4v14H5V3z M14 3v5h5 M9 12h6 M9 16h5",
+  pagos: "M3 6h18v13H3z M3 10h18 M7 15h4",
+  auditoria: "M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
+  ajustes: "M3 7h4m4 0h10 M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z",
+  salir: "M10 3H4v18h6 M9 12h12m-5-5 5 5-5 5",
+  menu: "M3 6h18 M3 12h18 M3 18h18",
+  buscar: "M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6",
+  clock: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 6v6l4 2",
+  arrow: "M5 12h14m-5-5 5 5-5 5",
+};
+const icon = (k) =>
+  `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
+const systemTheme=matchMedia("(prefers-color-scheme: dark)")
+const themeKey="cartera.tema"
+let manualTheme
+try { manualTheme=localStorage.getItem(themeKey) } catch {}
+function applyTheme(){
+  document.documentElement.dataset.theme=manualTheme==="dark"||manualTheme==="light"?manualTheme:systemTheme.matches?"dark":"light"
+  const button=q(".theme-switch")
+  if(button){
+    button.outerHTML=themeButton()
+  }
+}
+function themeButton(){
+  const dark=document.documentElement.dataset.theme==="dark"
+  const label=dark?"Cambiar a modo claro":"Cambiar a modo oscuro"
+  const shape=dark?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>':'<path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/>'
+  return `<button type="button" class="theme-switch" title="${label}" aria-label="${label}"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${shape}</svg></button>`
+}
+applyTheme()
+systemTheme.addEventListener("change",applyTheme)
+window.addEventListener("storage",event=>{
+ if(event.key===themeKey){manualTheme=event.newValue;applyTheme()}
+})
+let page = "resumen";
+function shell(user, exit) {
+  document.body.classList.remove("locked", "welcome");
+  q("nav").innerHTML =
+    q("nav strong").outerHTML +
+    `<div class="links">${Object.entries(pages)
+      .map(([key, label]) => btn(key, icon(key) + label))
+      .join("")}</div>
+ <footer><div class="identity"><span>${esc(user[0].toUpperCase())}</span><div><b>${esc(user)}</b><small>Cartera compartida</small></div></div>
+ <button id="logout">${icon("salir")}Cerrar sesión</button></footer>`;
+  q("header").insertAdjacentHTML(
+    "afterend",
+    `<div id="shade" hidden></div><div class="toolbar"><button id="menu" aria-label="Menú" aria-expanded="false">${icon("menu")}</button><small id="fecha"></small>
+ <button id="finder">${icon("buscar")}Buscar cliente<kbd>Ctrl K</kbd></button>
+ ${themeButton()}</div>`,
+  );
+  q("#logout").onclick = exit;
+  q("#menu").onclick = () => drawer(true);
+  window.matchMedia("(max-width:1050px)").onchange = () => drawer(false);
+  q("#shade").onclick = () => drawer(false);
+  q("#finder").onclick = () => {
+    navigate("clientes");
+    q("[type=search]").focus();
+  };
+  document.onkeydown = (e) => {
+    if (e.key === "Escape") drawer(false);
+    if (!dlg.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      q("#finder").click();
+    }
+  };
+}
+function drawer(open) {
+  document.body.classList.toggle("open", open);
+  q("#shade").hidden = !open;
+  q("#menu").setAttribute("aria-expanded", String(open));
+  if (open) q("nav .on")?.focus();
+}
+function navigate(key) {
+  drawer(false);
+  page = key;
+  filter = "Todos";
+  term = "";
+  render();
+  window.scrollTo(0, 0);
+}
+function blank(title, body, action = "") {
+  return `<div class="empty">${icon(page)}<h2>${title}</h2><p>${body}</p>${action}</div>`;
+}
+function payments() {
+  return data.prestamos
+    .flatMap((p) =>
+      splitPayments(p).map((x) => ({ ...x, c: client(p.cliente) })),
+    )
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+}
+const person = (c) => btn("ficha", esc(c.nombre), c.id, "link");
+function dashboard() {
+  const ps = data.prestamos;
+  const due = ps
+    .filter((p) => p.saldo)
+    .map((p) => ({ p, x: p.cuotas.find((c) => c.saldo) }))
+    .sort((a, b) => a.x.fecha.localeCompare(b.x.fecha));
+  const panel = (label, key, body) =>
+    `<section class="panel"><div class="row heading"><h2>${label}</h2>${btn(key, (label === "Cuotas por cobrar" ? "Ver préstamos" : "Ver todos") + " " + icon("arrow"), "", "link")}</div>${body}</section>`;
+  const recent = ps.length
+    ? table(
+        "Cliente|Entrega|Capital|Saldo|Estado|",
+        ps
+          .slice(0, 5)
+          .map((p) => [
+            person(client(p.cliente)),
+            date(p.inicio),
+            money(p.capital),
+            money(p.saldo),
+            badge(p),
+            btn("ver", "Detalle", p.id),
+          ]),
+      )
+    : blank(
+        "Aún no hay préstamos",
+        "Empieza con un cliente y registra lo acordado.",
+        data.clientes.length
+          ? btn("crear", "Crear préstamo")
+          : btn("nuevo", "Registrar cliente"),
+      );
+  const pending = due.length
+    ? due
+        .slice(0, 5)
+        .map(
+          ({ p, x }) =>
+            `<button class="movement" data-a="ver" data-id="${p.id}"><span class="avatar ${p.vencido ? "late" : ""}">${icon("clock")}</span><span>${esc(client(p.cliente).nombre)}<small>${p.vencido ? "Atrasado · " : ""}${date(x.fecha)}</small></span><b>${money(x.saldo)}</b></button>`,
+        )
+        .join("")
+    : blank(
+        "Sin cuotas pendientes",
+        "Aquí verás el próximo pago de cada préstamo.",
+      );
+  const latest = payments().slice(0, 5);
+  return (
+    totals(ps, true) +
+    panel("Préstamos recientes", "inicio", recent) +
+    `<div class="duo">${panel("Cuotas por cobrar", "inicio", pending)}${panel("Últimos pagos", "pagos", latest.length ? latest.map((x) => `<button class="movement" data-a="ver" data-id="${x.prestamo}"><span class="avatar">${icon("pagos")}</span><span>${esc(x.c.nombre)}<small>${date(x.fecha)} · #${x.prestamo}</small></span><b>${money(x.importe)}</b></button>`).join("") : blank("Sin pagos", "Aquí aparecerán los abonos registrados."))}</div>`
+  );
+}
+function audit() {
+  const rows = (data.actividad || []).map((x) => [
+    new Date(x.momento).toLocaleString("es-BO", { timeZone: "America/La_Paz" }),
+    x.usuario
+      ? esc(x.usuario)
+      : x.puesto
+        ? "Prestamista " + x.puesto
+        : "Administración",
+    { INSERT: "Registro", UPDATE: "Actualización", DELETE: "Baja" }[x.accion] ||
+      "Cambio",
+    esc(x.tabla.replace("cartera_", "")) +
+      (x.registro ? " #" + esc(x.registro) : ""),
+  ]);
+  return `<section class="panel"><div class="heading"><h2>Actividad reciente</h2><p>Últimos 100 cambios · Hora de Bolivia</p></div>${rows.length ? table("Fecha y hora|Responsable|Acción|Registro", rows) : blank("Sin actividad registrada", "Los cambios de la cartera aparecerán aquí.")}</section>`;
+}
+function render() {
+  clients = page === "clientes";
+  const ps = data.prestamos;
+  const today = new Date(data.hoy + "T12:00").toLocaleDateString("es-BO", {
+    dateStyle: "long",
+  });
+  document.querySelectorAll(".links button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.a === page);
+    b.setAttribute("aria-current", b.dataset.a === page ? "page" : "false");
+  });
+  const actions = {
+    resumen:
+      btn("nuevo", "+ Nuevo cliente") +
+      btn("crear", "+ Nuevo préstamo", "", "primary"),
+    inicio: btn("crear", "+ Nuevo préstamo", "", "primary"),
+    clientes: btn("nuevo", "+ Nuevo cliente", "", "primary"),
+    pagos: ps.some((p) => p.saldo)
+      ? btn("elegir", "+ Registrar pago", "", "primary")
+      : "",
+  };
+  main.innerHTML = `<div class="row title"><div><h1>${pages[page]}</h1><p>${today}</p></div><div class="actions">${actions[page] || ""}</div></div>`;
+  if (page === "resumen") {
+    main.insertAdjacentHTML("beforeend", dashboard());
+    return;
+  }
+  if (page === "ajustes") {
+    settings();
+    return;
+  }
+  if (page === "auditoria") {
+    main.insertAdjacentHTML("beforeend", audit());
+    return;
+  }
+  main.insertAdjacentHTML(
+    "beforeend",
+    `<section class="panel"><div class="tools">${clients ? `<h2>Directorio (${data.clientes.length})</h2>` : page === "pagos" ? `<h2>Historial de pagos (${payments().length})</h2>` : ["Todos", "Al día", "Atrasado", "Pagado"].map((s) => btn("filtrar", s + " · " + ps.filter((p) => matches(p, s)).length, s, s === filter ? "on" : "")).join("")}<input type="search" aria-label="Buscar cliente" placeholder="Nombre, documento o teléfono" value="${esc(term)}"></div><section id="list"></section></section>`,
+  );
+  q("[type=search]").oninput = (e) => {
+    term = e.target.value;
+    list();
+  };
+  list();
+}
+function list() {
+  const normalize = (v) =>
+    v
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[\s()+-]/g, "");
+  const needle = normalize(term);
+  const match = (c) =>
+    [c.nombre, c.documento, c.telefono].some((v) =>
+      normalize(v || "").includes(needle),
+    );
+  const ps = data.prestamos;
+  if (page === "pagos") {
+    const all = payments(),
+      rows = all
+        .filter((x) => match(x.c))
+        .map((x) => [
+          person(x.c),
+          paymentDate(x),
+          btn("ver", "#" + x.prestamo, x.prestamo),
+          money(x.principal),
+          money(x.interest),
+          money(x.importe),
+        ]);
+    q("#list").innerHTML = rows.length
+      ? table("Cliente|Fecha|Préstamo|Capital|Interés|Total pagado", rows)
+      : all.length
+        ? blank("Sin resultados", "Prueba con otro nombre o teléfono.")
+        : blank(
+            "Sin pagos registrados",
+            "Los pagos aparecerán aquí al registrarlos.",
+            !ps.length ? btn("crear", "Nuevo préstamo") : "",
+          );
+    return;
+  }
+  const rows = clients
+    ? data.clientes.filter(match).map((c) => {
+        const loans = ps.filter((p) => p.cliente === c.id);
+        return [
+          esc(c.nombre),
+          esc(c.documento),
+          esc(c.telefono) || "—",
+          loans.length,
+          money(sum(loans, "abonado")),
+          money(sum(loans, "saldo")),
+          btn("ficha", "Ver ficha", c.id),
+          btn("crear", "Nuevo préstamo", c.id),
+        ];
+      })
+    : ps
+        .filter((p) => matches(p, filter) && match(client(p.cliente)))
+        .map((p) => {
+          const c = client(p.cliente);
+          return [
+            btn("ficha", esc(c.nombre), c.id, "link") +
+              `<small>#${p.id} · ${date(p.inicio)}</small>`,
+            `${money(agreed(p))}<small>Capital ${money(p.capital)}</small>`,
+            money(p.abonado),
+            money(p.saldo),
+            date(p.cuotas.find((x) => x.saldo)?.fecha),
+            badge(p),
+            btn("ver", "Ver detalle", p.id),
+          ];
+        });
+  const empty = !(clients ? data.clientes : ps).length;
+  q("#list").innerHTML = rows.length
+    ? table(
+        clients
+          ? "Nombre|Documento|Teléfono|Préstamos|Pagado|Por pagar||"
+          : "Cliente|Total acordado|Pagado|Por pagar|Vencimiento|Estado|",
+        rows,
+      )
+    : `<div class="empty"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="#e7efff"/><g stroke="#285caa" stroke-width="2" fill="white"><rect x="18" y="14" width="28" height="36" rx="4"/><path d="M24 23h16M24 30h16M24 37h9"/></g></svg><h2>${empty ? (clients ? "Aún no hay clientes" : "Aún no hay préstamos") : "Sin resultados"}</h2><p>${empty ? (data.clientes.length ? "Crea un préstamo para consultar aquí sus cuotas y pagos." : "Registra tu primer cliente para empezar.") : "Prueba con otra búsqueda o filtro."}</p>${empty ? (data.clientes.length ? btn("crear", "Crear préstamo", "", "primary") : btn("nuevo", "Registrar cliente", "", "primary")) : ""}</div>`;
+}
+function modal(title, html) {
+  dlg.innerHTML =
+    `<div class="row"><h2>${title}</h2>${btn("cerrar", "Cerrar ×")}</div>` +
+    html;
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
+}
+// Ambas fuentes entregan los recibos por fecha e id, igual que el desglose.
+function movements(p) {
+  let balance = agreed(p);
+  const opening = {
+    fecha: p.inicio, id: 0, prestamo: p.id, importe: p.capital,
+    principal: p.capital, interest: balance - p.capital, balance,
+  };
+  return [opening, ...splitPayments(p).map(x => {
+    balance -= x.importe;
+    return { ...x, prestamo: p.id, balance };
+  })];
+}
+
+function kardex(c, loan) {
+  const loans = loan ? [loan] : data.prestamos.filter(p => p.cliente === c.id);
+  const rows = loans.flatMap(movements).sort((a,b) =>
+    a.fecha.localeCompare(b.fecha) || a.id - b.id || a.prestamo - b.prestamo);
+  modal(loan ? `Kardex · Préstamo #${loan.id}` : "Kardex del cliente",
+    `<section class="kardex">
+      <div class="row"><h3>${esc(c.nombre)}</h3>
+      ${loan ? btn("ver", "Volver al préstamo", loan.id) : btn("ficha", "Volver a la ficha", c.id)}</div>
+      ${loans.length > 1 ? `<label>Filtrar por préstamo<select>
+        <option value="">Todos los préstamos</option>
+        ${loans.map(p => `<option value="${p.id}">#${p.id} · ${date(p.inicio)} · ${money(p.capital)}</option>`).join("")}
+      </select></label>` : ""}
+      ${rows.length ? `<p>${methods[data.ajustes?.metodo || "proporcional"]} · El saldo de cada préstamo comienza con el capital entregado más el interés pactado. En los abonos se muestra el interés cobrado.</p>` : ""}
+      <div class="kardex-rows"></div>
+    </section>`);
+  const filter = dlg.querySelector(".kardex select");
+  function draw() {
+    const id = Number(filter?.value);
+    const selected = loans.filter(p => !id || p.id === id);
+    dlg.querySelector(".kardex-rows").innerHTML = !selected.length
+      ? "<p>Este cliente aún no tiene movimientos.</p>"
+      : `<h3>Saldo pendiente · ${money(sum(selected, "saldo"))}</h3>` +
+        table("Fecha|Préstamo|Movimiento|Monto|Capital|Interés|Saldo del préstamo",
+          rows.filter(x => !id || x.prestamo === id).map(x => [
+            date(x.fecha), btn("ver", "#" + x.prestamo, x.prestamo, "link"),
+            x.id ? (x.balance ? "Abono" : "Pago final") + " #" + x.id +
+              (x.nota ? `<small>${esc(x.nota)}</small>` : "") : "Desembolso",
+            money(x.importe), money(x.principal),
+            money(x.interest) + (x.id ? "" : "<small>Pactado</small>"),
+            `<b>${money(x.balance)}</b>`,
+          ]));
+  }
+  if (filter) filter.onchange = draw;
+  draw();
+}
+
+function detail(p) {
+  modal(
+    "Préstamo #" + p.id,
+    `<h3>${esc(client(p.cliente).nombre)} · ${badge(p)}</h3><p>Entrega ${date(p.inicio)} · Vencimiento ${date(p.cuotas.at(-1).fecha)}<br>${plan(p)} · ${p.tasa ? "Interés " + p.tasa / 100 + "%" : "Sin interés"}</p>${totals([p])}
+ ${p.vencido ? "<p>Atrasado " + money(p.vencido) + "</p>" : ""}
+ <div class="actions">${p.saldo ? btn("pagar", "Registrar pago", p.id, "primary") : ""}${btn("kardex", "Kardex", p.id)}${btn("ficha", "Ver ficha del cliente", p.cliente)}</div>
+ <h3>Pagos</h3>${
+   p.pagos.length
+     ? table(
+         "Recibo|Fecha|Importe|Capital|Interés",
+         splitPayments(p).map((x) => [
+           "#" + x.id,
+           paymentDate(x),
+           money(x.importe),
+           money(x.principal),
+           money(x.interest),
+         ]),
+       )
+     : "Sin pagos registrados"
+ }
+ <h3>Fechas acordadas</h3>${table(
+   "N.º|Vence|Importe|Saldo|Estado",
+   p.cuotas.map((x, i) => [
+     i + 1,
+     date(x.fecha),
+     money(x.importe),
+     money(x.saldo),
+     !x.saldo
+       ? "Pagada"
+       : (x.limite ?? x.fecha) < data.hoy
+         ? "Atrasada"
+         : x.fecha < data.hoy
+           ? "En tolerancia"
+           : x.saldo < x.importe
+             ? "Parcial"
+             : "Pendiente",
+   ]),
+ )}`,
+  );
+}
+const input = (
+  title,
+  name,
+  type = "text",
+  attrs = 'required maxlength="120"',
+) => `<label>${title}<input name="${name}" type="${type}" ${attrs}></label>`;
+const amount = 'required min="0.01" step="0.01"';
+function form(title, path, html, id) {
+  const markup = `<form>${html}<aside role="alert"></aside><button class="primary">${path === "ajustes" ? "Guardar ajustes" : "Guardar"}</button></form>`;
+  if (path === "ajustes")
+    main.insertAdjacentHTML(
+      "beforeend",
+      `<section class="panel prefs"><h2>${title}</h2>${markup}</section>`,
+    );
+  else modal(title, markup);
+  const current =
+    path === "ajustes" ? main.querySelector("form") : dlg.querySelector("form");
+  current.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.querySelector("button").disabled) return;
+    const fields = Object.fromEntries(new FormData(f));
+    if (path === "pagos") {
+      const loan = data.prestamos.find(x => x.id === id);
+      const amount = Math.round(Number(fields.importe) * 100);
+      fields.repeticion = loan.pagos.filter(x =>
+        x.fecha === fields.fecha && x.importe === amount).length;
+      if (fields.repeticion && !confirm(
+        `Ya hay un pago de ${money(amount)} del ${date(fields.fecha)} en el préstamo #${id}. ¿Registrar otro abono distinto por el mismo monto?`
+      )) return;
+    }
+    f.querySelector("button").disabled = true;
+    try {
+      const r = await api("/" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...fields,
+          ...(path === "ajustes" ? { simbolo: "BOB" } : {}),
+          id,
+        }),
+      });
+      const result = await r.json();
+      if (!r.ok) throw Error(result.error);
+      data = result;
+      dlg.close();
+      term = "";
+      filter = "Todos";
+      if (path === "prestamos") page = "inicio";
+      if (path === "clientes") page = "clientes";
+      render();
+      if (path !== "clientes" && path !== "ajustes")
+        detail(
+          path === "prestamos"
+            ? (data.prestamos.find((p) => p.id === result.guardado) ??
+                data.prestamos[0])
+            : data.prestamos.find((p) => p.id === id),
+        );
+      else {
+        clearTimeout(timer);
+        q("output").hidden = false;
+        q("output").textContent =
+          path === "ajustes" ? "Ajustes guardados" : "Cliente registrado";
+        timer = setTimeout(() => (q("output").hidden = true), 2400);
+      }
+    } catch (err) {
+      f.querySelector("aside").textContent = err.message;
+      f.querySelector("button").disabled = false;
+    }
+  };
+}
+document.onclick = (e) => {
+  if(e.target.closest(".theme-switch")){
+    manualTheme=document.documentElement.dataset.theme==="dark"?"light":"dark"
+    try{localStorage.setItem(themeKey,manualTheme)}catch{}
+    applyTheme()
+    q(".theme-switch").focus({preventScroll:true})
+    return
+  }
+  const b = e.target.closest("[data-a]");
+  if (!b || !data) return;
+  const a = b.dataset.a,
+    id = Number(b.dataset.id),
+    p = data.prestamos.find((x) => x.id === id),
+    today = data.hoy;
+  if (Object.hasOwn(pages, a)) return navigate(a);
+  if (a === "elegir")
+    return modal(
+      "Registrar pago",
+      `<p>Elige un préstamo con saldo pendiente.</p><div class="pick">${data.prestamos
+        .filter((p) => p.saldo)
+        .map((p) =>
+          btn(
+            "pagar",
+            `<span>${esc(client(p.cliente).nombre)}<small>#${p.id} · ${date(p.inicio)}</small></span><b>${money(p.saldo)}</b>`,
+            p.id,
+            "movement",
+          ),
+        )
+        .join("")}</div>`,
+    );
+  if (a === "cerrar") return dlg.close();
+  if (a === "libro") return kardex(client(id));
+  if (a === "kardex") return kardex(client(p.cliente), p);
+  if (a === "ficha") return profile(client(id));
+  if (a === "ver") return detail(p);
+  if (a === "filtrar") {
+    filter = b.dataset.id;
+    return render();
+  }
+  if (a === "nuevo" || !data.clientes.length)
+    return form(
+      "Nuevo cliente",
+      "clientes",
+      (a === "crear"
+        ? "<p>Primero registra al cliente del préstamo.</p>"
+        : "") +
+        input("Nombre completo", "nombre") +
+        input("Documento", "documento") +
+        input("Teléfono (opcional)", "telefono", "tel", 'maxlength="40"'),
+    );
+  if (a === "crear") {
+    form(
+      "Nuevo préstamo",
+      "prestamos",
+      `<label class="wide">Cliente<select name="cliente" required><option value="">Seleccionar cliente</option>${data.clientes.map((c) => `<option value="${c.id}" ${id === c.id ? "selected" : ""}>${esc(c.nombre)} · ${esc(c.documento)}</option>`).join("")}</select></label>` +
+        input(`Capital prestado (BOB)`, "capital", "number", amount) +
+        input(
+          "Fecha de entrega",
+          "inicio",
+          "date",
+          `required value="${today}" max="${today}"`,
+        ) +
+        `<label>Forma de pago<select name="plan">${paymentOptions}</select></label>` +
+        '<label><span id="due">Fecha de pago acordada</span><input type="date" name="primera" required></label>' +
+        '<label hidden id="count">Número de cuotas<input type="number" name="numero" required min="1" max="360" value="1"></label>' +
+        input(
+          "Interés acordado (%)",
+          "tasa",
+          "number",
+          'required value="0" min="0" max="100" step="0.01"',
+        ) +
+        '<p id="total" aria-live="polite"></p><div id="dates" class="wide"></div>',
+    );
+    const f = dlg.querySelector("form");
+    f.plan.value = data.ajustes?.plan || "single";
+    f.oninput = () => {
+      const installments = f.plan.value !== "single";
+      if (q("#count").hidden === installments) {
+        q("#count").hidden = !installments;
+        f.numero.min = installments ? 2 : 1;
+        f.numero.value = installments ? 2 : 1;
+        q("#due").textContent = installments
+          ? "Fecha de la primera cuota"
+          : "Fecha de pago acordada";
+      }
+      f.primera.setCustomValidity(
+        f.primera.value && f.primera.value <= f.inicio.value
+          ? "Elige una fecha posterior al préstamo."
+          : "",
+      );
+
+      const capital = Math.round(f.capital.value * 100),
+        total =
+          capital +
+          Math.floor((capital * Math.round(f.tasa.value * 100) + 5000) / 10000);
+      q("#total").textContent =
+        `Capital ${money(capital)} · Interés ${money(total - capital)} · Total acordado ${money(total)}`;
+      const n = Number(f.numero.value);
+      q("#dates").innerHTML = "";
+      if (installments && f.primera.validity.valid && f.numero.validity.valid) {
+        const rows = Array.from({ length: n }, (_, i) => [
+          i + 1,
+          date(dueDate(f.primera.value, i, f.plan.value)),
+          money(Math.floor(total / n) + Number(i < total % n)),
+        ]);
+        q("#dates").innerHTML =
+          `<b>Último vencimiento ${rows.at(-1)[1]}</b>` +
+          table("Cuota|Fecha acordada|Importe", rows);
+      }
+    };
+    f.oninput();
+  }
+  if (a === "pagar")
+    form(
+      "Registrar pago · #" + id,
+      "pagos",
+      `<p><b>${esc(client(p.cliente).nombre)}</b> · Falta pagar ${money(p.saldo)}. Puedes registrar un pago parcial.</p>` +
+        input(
+          `Importe (BOB)`,
+          "importe",
+          "number",
+          amount +
+            ` max="${p.saldo / 100}" value="${p.cuotas.find((c) => c.saldo).saldo / 100}"`,
+        ) +
+        input(
+          "Fecha",
+          "fecha",
+          "date",
+          `required min="${p.inicio}" max="${today}" value="${today}"`,
+        ) +
+        '<label class="wide">Nota (opcional)<input name="nota" maxlength="240" placeholder="Ej. Abono en efectivo"></label>',
+      id,
+    );
+};
+  import("/calendario.mjs").then((module) => {
+    ({ dueDate, addDays } = module);
+    const route = () => {
+      if (!document.body.classList.contains("locked")) return;
+      if (q("#login[aria-busy]")) {
+        history.replaceState(null, "", "#acceso");
+        return;
+      }
+      window.scrollTo(0, 0);
+      const session = sessionStorage.getItem("carteraSession");
+      const invite = location.hash.startsWith("#invitacion=");
+      const reset = invite || location.hash.startsWith("#restablecer=");
+      const forgot = location.hash === "#recuperar";
+      const landing =
+        !reset && !forgot && !session && location.hash !== "#acceso";
+      document.body.classList.toggle("welcome", landing);
+      if (landing) return presentation();
+      if (reset || forgot) {
+        const token = reset
+          ? location.hash.slice(location.hash.indexOf("=") + 1)
+          : null;
+        if (reset) history.replaceState(null, "", "#acceso");
+        return recovery(token, invite);
+      }
+      realAccess();
+    };
+    window.addEventListener("hashchange", route);
+    route();
+  });
+
+function ledgerGraphic() {
+  const lines = Array.from(
+    { length: 30 },
+    (_, i) =>
+      `<path d="M0 ${255 + i * 3} C190 ${420 + i * 4} 330 ${-60 + i * 10} 610 ${110 + i * 6}"/>`,
+  ).join("");
+  return `<svg class="ledger" viewBox="0 0 600 420" fill="none" aria-hidden="true">
+ <g stroke="#9bbadb" stroke-opacity=".25">${lines}</g>
+ <g transform="rotate(-12 307 207)"><rect x="170" y="55" width="248" height="306" rx="26" fill="#304f73" stroke="#6081a4"/></g>
+ <g transform="rotate(7 316 202)">
+ <rect x="197" y="46" width="244" height="301" rx="23" fill="#f7f8fa"/>
+ <rect x="226" y="77" width="47" height="47" rx="13" fill="#285caa"/>
+ <path d="M239 112V99m10 13V94m10 18V87" stroke="white" stroke-width="5"/>
+ <path d="M292 94h102" stroke="#203e60" stroke-width="11" stroke-linecap="round"/>
+ <path d="M292 111h68M235 157h165" stroke="#b8cadc" stroke-width="7" stroke-linecap="round"/>
+ <g stroke-linecap="round" stroke-width="9" stroke="#c7d4e2">${[195, 238, 281].map((y) => `<path d="M271 ${y}h98"/><circle cx="241" cy="${y}" r="13" fill="#e0ebf9" stroke="none"/><path d="M235 ${y}l4 4 8-9" stroke="#285caa" stroke-width="3"/>`).join("")}</g></g>
+ <circle cx="421" cy="304" r="57" fill="#101f34"/><circle cx="421" cy="304" r="49" fill="#edc58c"/><path d="m399 304 15 15 30-33" stroke="#101f34" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ </svg>`;
+}
+function presentation() {
+  const sections = [
+    [
+      "clientes",
+      "Clientes",
+      "Consulta los datos y el historial de cada persona.",
+    ],
+    [
+      "inicio",
+      "Préstamos",
+      "Revisa el capital, los intereses y las fechas de cada cuota.",
+    ],
+    [
+      "pagos",
+      "Pagos",
+      "Registra abonos y comprueba cuánto falta por cobrar en BOB.",
+    ],
+  ];
+  main.innerHTML = `<section class="welcome-panel">
+ <div class="welcome-top">${q("nav strong").outerHTML}<span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Acceso privado</span>${themeButton()}</div>
+ <div class="welcome-hero">
+ <div><h1>Tus préstamos,<br><em>en orden.</em></h1>
+ <p>Organiza clientes, préstamos y pagos en un solo lugar. Las dos prestamistas pueden consultar los mismos saldos y vencimientos.</p>
+ <a class="enter" href="#acceso">Ingresar ${icon("arrow")}</a></div>
+ ${ledgerGraphic()}</div>
+ <div class="welcome-features">${sections.map(([key, name, desc]) => `<article><span>${icon(key)}</span><div><h2>${name}</h2><p>${desc}</p></div></article>`).join("")}</div>
+ </section>
+ <section class="guide" aria-labelledby="steps-title">
+   <h2 id="steps-title">Cómo se organizan los préstamos</h2>
+   <ol class="steps">
+     <li><h3>Registra al cliente</h3><p>Busca su nombre o teléfono. Si es la primera vez que le prestan, crea su ficha con el nombre y el documento.</p></li>
+     <li><h3>Anota lo acordado</h3><p>Indica el capital en BOB, el interés y la fecha de entrega. Elige un pago único o cuotas y revisa las fechas antes de guardar.</p></li>
+     <li><h3>Registra cada pago</h3><p>Anota el monto y la fecha del abono. Las dos pueden consultar cuánto pagó el cliente y qué saldo queda pendiente.</p></li>
+   </ol>
+ </section>
+ <section class="guide" aria-labelledby="overview-title">
+   <h2 id="overview-title">Todo claro en un solo lugar</h2>
+   <div class="welcome-features">
+     <article><span>${icon("resumen")}</span><div><h3>Capital e interés acordado</h3><p>El total a devolver suma el capital prestado y el interés pactado para ese préstamo.</p></div></article>
+     <article><span>${icon("clock")}</span><div><h3>Fechas de pago y vencimientos</h3><p>Consulta cuándo vence cada cuota y cuáles siguen pendientes o están atrasadas.</p></div></article>
+     <article><span>${icon("auditoria")}</span><div><h3>Abonos y saldo por cobrar</h3><p>En la ficha del cliente puedes revisar el historial de pagos y el saldo de cada préstamo.</p></div></article>
+   </div>
+ </section>`;
+}
+function accessCard() {
+  const svg = (path) =>
+    `<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7">${path}</svg>`;
+  const keyhole = svg(
+    '<rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
+  );
+  const mail = svg(
+    '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>',
+  );
+  const eye =
+    '<path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+  const waves = Array.from(
+    { length: 34 },
+    (_, i) =>
+      `<path d="M-10 ${100 + i * 5} C 215 ${-90 + i * 9} 345 ${350 + i * 2} 765 ${24 + i * 5}"/>`,
+  ).join("");
+  const features = [
+    [
+      "clientes",
+      "Clientes",
+      "Consulta los datos y el historial de cada persona.",
+    ],
+    [
+      "inicio",
+      "Préstamos y fechas",
+      "Revisa los acuerdos, las cuotas y sus vencimientos.",
+    ],
+    [
+      "pagos",
+      "Pagos y saldos",
+      "Registra abonos y consulta cuánto queda por cobrar.",
+    ],
+  ];
+  main.innerHTML = `<section class="login">
+  <div class="intro">
+    ${q("nav strong").outerHTML}
+    <div class="intro-copy"><span class="eyebrow">GESTIÓN PERSONAL DE PRÉSTAMOS</span>
+      <h2>Tus préstamos, <em>ordenados y bajo control</em></h2>
+      <p>Las dos prestamistas pueden organizar clientes, préstamos y pagos en un solo lugar.</p>
+    </div>
+    <ul class="intro-blocks">${features.map(([key, title, desc]) => `<li><span>${icon(key)}</span><div><b>${title}</b><p>${desc}</p></div></li>`).join("")}</ul>
+    <svg class="access-waves" viewBox="0 0 750 300" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor">${waves}</svg>
+  </div>
+  <div class="access-side">
+    <div class="access-tools"><a href="#" class="back-home">${icon("arrow")} Volver al inicio</a>${themeButton()}</div>
+    <div class="access-card">
+      <div class="access-symbol">${keyhole}</div>
+      <h1>Te damos la bienvenida</h1>
+      <p id="access-help">Ingresa tus datos para consultar tu cartera.</p>
+      <form id="login">
+        <div id="email-field"><label for="account">Correo electrónico</label>
+        <div class="entry">${mail}<input id="account" required autocapitalize="none" spellcheck="false" type="email" name="email" autocomplete="username" placeholder="Tu correo electrónico"></div></div>
+        <div id="password-field"><label for="pass">Contraseña</label>
+        <div class="entry">${keyhole}<input id="pass" name="password" type="password" placeholder="Tu contraseña" required autocomplete="current-password">
+        <button id="reveal" type="button" aria-controls="pass" aria-label="Mostrar contraseña">${svg(eye)}</button></div></div>
+        <a class="forgot" href="#recuperar">¿Olvidaste tu contraseña?</a>
+        <aside role="alert"></aside><button type="submit" class="primary">Ingresar ${icon("arrow")}</button>
+      </form>
+    </div>
+  </div>
+  </section>`;
+  const pass = q("#pass"),
+    toggle = q("#reveal");
+  function reveal(show) {
+    pass.type = show ? "text" : "password";
+    toggle.setAttribute(
+      "aria-label",
+      show ? "Ocultar contraseña" : "Mostrar contraseña",
+    );
+    toggle.innerHTML = svg(eye + (show ? '<path d="M3 3l18 18"/>' : ""));
+  }
+  toggle.onclick = () => reveal(pass.type === "password");
+  q("#login").addEventListener("reset", () => reveal(false));
+  return q("#login");
+}
+function recovery(token, invite) {
+  const form = accessCard();
+  const title = q(".access-card h1"),
+    help = q("#access-help"),
+    submit = form.querySelector("[type=submit]");
+  q(".forgot").remove();
+  title.textContent = invite ? "Crea tu contraseña" : token === null ? "Recuperar acceso" : "Nueva contraseña";
+  help.textContent = token === null
+    ? "Pide un enlace privado a quien administra los accesos de la cartera. Verifica tu identidad y no compartas el enlace."
+    : "Elige una contraseña de al menos 8 caracteres.";
+  if (token === null) {
+    form.innerHTML = '<a class="return-login" href="#acceso">Volver a iniciar sesión</a>';
+    return;
+  }
+  q("#email-field").remove();
+  q("#pass").autocomplete = "new-password";
+  q("#pass").minLength = 8;
+  q("#password-field").insertAdjacentHTML("afterend",
+    '<div><label for="confirm">Confirma la contraseña</label><div class="entry"><input id="confirm" type="password" required autocomplete="new-password" placeholder="Repite tu contraseña"></div></div>');
+  form.oninput = () => q("#confirm").setCustomValidity(
+    q("#confirm").value === q("#pass").value ? "" : "Las contraseñas no coinciden."
+  );
+  q("#pass").placeholder = "Nueva contraseña";
+  q("#password-field label").textContent = "Nueva contraseña";
+  submit.textContent = invite ? "Crear contraseña" : "Guardar contraseña";
+  form.insertAdjacentHTML(
+    "afterend",
+    '<a class="return-login" href="#acceso">Volver a iniciar sesión</a>',
+  );
+  const back = q(".return-login");
+  back.onclick = (e) => {
+    if (location.hash === "#acceso") {
+      e.preventDefault();
+      location.reload();
+    }
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    const alert = form.querySelector("aside");
+    alert.textContent = "";
+    try {
+      const res = await fetch(invite ? "/invitacion" : "/restablecer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: form.elements.password.value, token }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        alert.textContent = result.error;
+        form.elements.password.value = "";
+        q("#confirm").value = "";
+        alert.insertAdjacentHTML("beforeend", ' <a href="#recuperar">Solicitar otro enlace</a>');
+        return;
+      }
+      form.remove();
+      title.textContent = invite ? "Contraseña creada" : "Contraseña actualizada";
+      help.textContent = invite
+        ? "Avisa a quien te invitó para que habilite tu acceso. Después, entra con tu correo y contraseña."
+        : "Inicia sesión con tu correo y tu nueva contraseña.";
+      back.focus();
+    } catch {
+      alert.textContent =
+        "No se pudo conectar al servidor. Inténtalo de nuevo.";
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+async function api(path, options = {}) {
+  const token = sessionStorage.getItem("carteraSession");
+  const response = await fetch(path, {
+    ...options,
+    headers: { ...options.headers, authorization: "Bearer " + token },
+  });
+  if ([401, 403].includes(response.status)) {
+    sessionStorage.removeItem("carteraSession");
+    location.reload();
+  }
+  return response;
+}
+async function realAccess() {
+  if (sessionStorage.getItem("carteraSession")) {
+    try {
+      const response = await api("/datos");
+      if (!response.ok) throw Error();
+      return showAccount(await response.json());
+    } catch {
+      main.innerHTML =
+        '<p>No se pudo consultar la cartera. Recarga para reintentar.</p><button id="exit">Cerrar sesión</button>';
+      q("#exit").onclick = logoutReal;
+      return;
+    }
+  }
+  const form = accessCard();
+  const submit = form.querySelector("[type=submit]");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    form.querySelector("aside").textContent = "";
+    form.setAttribute("aria-busy", "true");
+    try {
+      const r = await fetch("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      const result = await r.json();
+      if (!r.ok) {
+        form.querySelector("aside").textContent =
+          r.status === 401
+            ? "Correo o contraseña incorrectos. Revisa los datos e inténtalo de nuevo."
+            : result.error;
+        form.elements.password.focus();
+        return;
+      }
+      sessionStorage.setItem("carteraSession", result.session);
+      delete result.session;
+      showAccount(result);
+    } catch {
+      form.querySelector("aside").textContent =
+        "No se pudo conectar al servidor. Inténtalo de nuevo.";
+    } finally {
+      submit.disabled = false;
+      form.removeAttribute("aria-busy");
+      form.elements.password.value = "";
+      if (form.elements.password.type === "text")
+        form.querySelector("#reveal").click();
+    }
+  };
+}
+async function logoutReal() {
+  const token = sessionStorage.getItem("carteraSession");
+  sessionStorage.removeItem("carteraSession");
+  document.body.classList.add("locked");
+  main.textContent = "Cerrando sesión…";
+  try {
+    await fetch("/logout", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(5000),
+    });
+  } finally {
+    location.reload();
+  }
+}
+function showAccount(result) {
+  data = result;
+  shell("Prestamista " + data.puesto, logoutReal);
+  render();
+  let busy = false;
+  const refresh = async () => {
+    if (
+      page === "ajustes" ||
+      busy ||
+      dlg.open ||
+      document.activeElement?.type === "search" ||
+      document.hidden ||
+      !sessionStorage.getItem("carteraSession")
+    )
+      return;
+    busy = true;
+    try {
+      const before = data;
+      const r = await api("/datos");
+      if (!r.ok) throw Error();
+      const next = await r.json();
+      if (
+        data === before &&
+        !dlg.open &&
+        sessionStorage.getItem("carteraSession") &&
+        JSON.stringify(data) !== JSON.stringify(next)
+      ) {
+        data = next;
+        render();
+      }
+    } catch {
+      q("#fecha").textContent = "Sin actualizar";
+    } finally {
+      busy = false;
+    }
+  };
+  setInterval(refresh, 30000);
+  window.addEventListener("focus", refresh);
+}

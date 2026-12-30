@@ -1,0 +1,12 @@
+datos/*.sqlite*
+node_modules/
+.env
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/
+
+.vercel/
+.netlify/
+admin/primera-invitacion.cmd
+datos/

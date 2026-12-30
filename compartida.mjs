@@ -1,0 +1,193 @@
+import { createClient } from "@supabase/supabase-js";
+import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { dueDate, addDays } from "./public/calendario.mjs";
+// Sesión opaca para el navegador, compartida entre instancias de Vercel.
+const secret = process.env.SESSION_KEY
+  ? Buffer.from(process.env.SESSION_KEY, "hex")
+  : (process.env.VERCEL || process.env.NETLIFY) ? null : randomBytes(32);
+function seal({access_token, refresh_token, expires_at}) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", secret, iv);
+  const until = Math.min(expires_at * 1000, Date.now() + 3600000);
+  const body = cipher.update(JSON.stringify({access_token, refresh_token, until}));
+  return Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()]).toString("base64url");
+}
+function unseal(value) {
+  try {
+    if (!value || value.length > 7000) return null;
+    const buf = Buffer.from(value, "base64url");
+    const cipher = createDecipheriv("aes-256-gcm", secret, buf.subarray(0, 12));
+    cipher.setAuthTag(buf.subarray(-16));
+    const payload = JSON.parse(Buffer.concat([cipher.update(buf.subarray(12,-16)), cipher.final()]).toString());
+    return payload.until > Date.now() ? payload : null;
+  } catch { return null; }
+}
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+export function expand(snapshot) {
+  const { pagos, ...out } = snapshot;
+  out.ajustes = { ...out.ajustes, simbolo: "BOB" };
+  const groups = new Map();
+  for (const x of pagos) {
+    if (!groups.has(x.prestamo)) groups.set(x.prestamo, []);
+    groups.get(x.prestamo).push(x);
+  }
+  for (const p of out.prestamos) {
+    p.pagos = groups.get(p.id) || [];
+    let rest = (p.abonado = p.pagos.reduce((n, x) => n + x.importe, 0));
+    p.saldo = p.total - rest;
+    p.vencido = 0;
+    p.cuotas = Array.from({ length: p.numero }, (_, i) => {
+      const fecha = dueDate(p.primera, i, p.plan);
+      const limite = addDays(fecha, out.ajustes.dias);
+      const importe =
+        Math.floor(p.total / p.numero) + Number(i < p.total % p.numero);
+      const saldo = Math.max(0, importe - rest);
+      rest -= importe - saldo;
+      if (limite < out.hoy) p.vencido += saldo;
+      return { fecha, limite, importe, saldo };
+    });
+  }
+  return out;
+}
+async function snapshot(client) {
+  const { data, error } = await client.rpc("cartera_estado");
+  if (error)
+    fail(
+      error.code === "PGRST303" ? 401 : 503,
+      "No se pudo consultar la cartera. Revisa la conexión y la migración.",
+    );
+  if (!data?.puesto)
+    fail(403, "Esta cuenta no está autorizada para la cartera.");
+  return expand(data);
+}
+export async function shared(path, req, b, cents) {
+  const key = req.headers.authorization?.replace(/^Bearer /, "");
+  if (secret?.length !== 32) fail(503, "Falta configurar la sesión del servidor.");
+  const url = process.env.SUPABASE_URL,
+    token = process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (
+    !url ||
+    !token?.startsWith("sb_publishable_") ||
+    !/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url)
+  )
+    fail(503, "Falta configurar Supabase en el servidor.");
+  const client = createClient(url, token, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  if (["/login", "/restablecer", "/invitacion"].includes(path) && req.method === "POST") {
+    if (path === "/restablecer" || path === "/invitacion") {
+      const invite = path === "/invitacion";
+      if (typeof b.token !== "string" || !b.token || b.token.length > 512)
+        fail(400, "El enlace no es válido. Solicita uno nuevo.");
+      if (typeof b.password !== "string" || b.password.length < 8)
+        fail(400, "Usa al menos 8 caracteres.");
+      const verified = await client.auth.verifyOtp({
+        type: invite ? "invite" : "recovery",
+        token_hash: b.token,
+      });
+      if (verified.error || !verified.data.session)
+        fail(400, "El enlace no es válido o ha caducado. Solicita uno nuevo.");
+      try {
+        const { error } = await client.auth.updateUser({
+          password: b.password,
+        });
+        if (error)
+          fail(
+            400,
+            "No se pudo cambiar la contraseña. Solicita un enlace nuevo y elige una contraseña diferente.",
+          );
+        return { ok: true };
+      } finally {
+        await client.auth.signOut({ scope: "local" });
+      }
+    }
+    const { data: login, error } = await client.auth.signInWithPassword({
+      email: String(b.email).trim(),
+      password: String(b.password),
+    });
+    if (error)
+      fail(401, "No se pudo iniciar sesión. Revisa el correo y la contraseña.");
+    try {
+      const result = await snapshot(client);
+      const session = seal(login.session);
+      return { ...result, session };
+    } catch (e) {
+      await client.auth.signOut({ scope: "local" });
+      throw e;
+    }
+  }
+  const saved = unseal(key);
+  if (!saved || (await client.auth.getUser(saved.access_token)).error ||
+      (await client.auth.setSession(saved)).error)
+    fail(401, "Inicia sesión para continuar.");
+  if (req.method === "POST" && path === "/logout") {
+    await client.auth.signOut({ scope: "local" });
+    return {};
+  }
+  if (req.method === "GET" && path === "/datos") return snapshot(client);
+  if (req.method !== "POST") fail(405, "Método no permitido.");
+  let query;
+  switch (path) {
+    case "/clientes":
+      query = client.from("cartera_clientes").insert({
+        nombre: b.nombre.trim(),
+        documento: b.documento.trim().toUpperCase(),
+        telefono: (b.telefono || "").trim(),
+      });
+      break;
+    case "/prestamos":
+      query = client.from("cartera_prestamos").insert({
+        cliente: Number(b.cliente),
+        capital: cents(b.capital),
+        tasa: cents(b.tasa, 0),
+        inicio: b.inicio,
+        primera: b.primera,
+        numero: Number(b.numero),
+        plan: b.plan,
+      });
+      break;
+    case "/pagos":
+      query = client.from("cartera_pagos").insert({
+        prestamo: Number(b.id),
+        fecha: b.fecha,
+        importe: cents(b.importe),
+        repeticion: b.repeticion ?? 0,
+        nota: (b.nota || "").trim(),
+      });
+      break;
+    case "/ajustes":
+      query = client
+        .from("cartera_ajustes")
+        .update({
+          dias: Number(b.dias),
+          metodo: b.metodo,
+          plan: b.plan,
+          simbolo: "BOB",
+        })
+        .eq("id", 1);
+      break;
+    default:
+      fail(404, "Ruta desconocida.");
+  }
+  const { data, error } = await query.select("id").single();
+  if (error)
+    fail(
+      400,
+      error.code === "23505"
+        ? path === "/pagos" ? "Pago coincidente. Actualiza la página y revisa el Kardex." : "Ya existe ese documento."
+        : error.code === "P0001"
+          ? error.message
+          : "No se guardó el cambio. Revisa los datos y permisos.",
+    );
+  try {
+    return { ...(await snapshot(client)), guardado: data.id };
+  } catch {
+    fail(503, "Cambio guardado. Recarga la página antes de continuar.");
+  }
+}

@@ -1,0 +1,6 @@
+datos/
+.env*
+supabase/
+pruebas*.mjs
+*.bat
+README.md
