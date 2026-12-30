@@ -70,9 +70,13 @@ function settings() {
     }[f.metodo.value];
   };
   f.oninput();
+  if (data.puesto === 1) invitationPanel();
+}
+
+function myProfile() {
   const profile = document.createElement("section");
-  profile.className = "panel prefs invite";
-  profile.innerHTML = `<h2>Mi perfil</h2><form><label class="wide">Tu nombre
+  profile.className = "panel prefs my-profile";
+  profile.innerHTML = `<h2>Datos personales</h2><form><label class="wide">Tu nombre
     <input name="nombre" autocomplete="name" required minlength="2" maxlength="80" value="${esc(data.nombre || "")}"></label>
     <p>Este nombre aparecerá en el menú y en Auditoría.</p>
     <button class="primary">Guardar nombre</button><aside role="status"></aside></form>`;
@@ -81,10 +85,13 @@ function settings() {
     e.preventDefault();
     const form = e.target;
     const button = form.querySelector("button");
+    form.querySelector("aside").classList.remove("saved");
     button.disabled = true;
     try {
       data = await postAccount("/perfil", {nombre:form.elements.nombre.value.trim()});
       updateIdentity();
+      form.querySelector("aside").classList.add("saved");
+      form.elements.nombre.value = data.nombre;
       form.querySelector("aside").textContent = "Nombre guardado.";
     } catch (err) { form.querySelector("aside").textContent = err.message; }
     finally { button.disabled = false; }
@@ -94,7 +101,6 @@ function settings() {
   change.textContent = "Cambiar contraseña";
   change.onclick = changePassword;
   profile.append(change);
-  if (data.puesto === 1) invitationPanel();
 }
 
 function updateIdentity() {
@@ -301,6 +307,7 @@ const pages = {
   pagos: "Pagos",
   auditoria: "Auditoría",
   ajustes: "Ajustes",
+  perfil: "Mi perfil",
 };
 const paths = {
   resumen: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -310,6 +317,7 @@ const paths = {
   pagos: "M3 6h18v13H3z M3 10h18 M7 15h4",
   auditoria: "M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
   ajustes: "M3 7h4m4 0h10 M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z",
+  perfil: "M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1",
   salir: "M10 3H4v18h6 M9 12h12m-5-5 5 5-5 5",
   menu: "M3 6h18 M3 12h18 M3 18h18",
   buscar: "M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6",
@@ -486,6 +494,7 @@ function render() {
     main.insertAdjacentHTML("beforeend", dashboard());
     return;
   }
+  if (page === "perfil") return myProfile();
   if (page === "ajustes") {
     settings();
     return;
@@ -1269,7 +1278,7 @@ function showAccount(result) {
   let busy = false;
   const refresh = async () => {
     if (
-      page === "ajustes" ||
+      page === "ajustes" || page === "perfil" ||
       busy ||
       dlg.open ||
       document.activeElement?.type === "search" ||

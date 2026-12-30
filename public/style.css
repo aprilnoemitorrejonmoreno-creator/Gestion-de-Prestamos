@@ -1625,3 +1625,8 @@ dialog #password-error:not(:empty) { color:#a32e23; }
 [data-theme=dark] dialog #password-error:not(:empty) { color:#ffb5ac; }
 dialog input[aria-invalid=true] { border-color:#c63830; }
 input[type=password]::-ms-reveal { display:none; }
+
+.my-profile form { grid-template-columns:minmax(0,1fr); }
+.my-profile p { color:var(--mute); line-height:1.5; }
+.my-profile > button { margin-top:20px; }
+.my-profile form aside.saved { color:var(--blue); }

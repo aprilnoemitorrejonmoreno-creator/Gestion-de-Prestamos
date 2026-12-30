@@ -15,7 +15,7 @@ Las migraciones de supabase/migrations ya están aplicadas. La sesión de la apl
 
 ## Perfiles e invitaciones
 
-En Ajustes > Mi perfil cada persona guarda el nombre que se muestra en el menú y en Auditoría. Al cambiarlo, los movimientos anteriores también muestran el nombre actual. El identificador del responsable no cambia.
+En Mi perfil, desde el menú lateral, cada persona guarda el nombre que se muestra en el menú y en Auditoría. Al cambiarlo, los movimientos anteriores también muestran el nombre actual. El identificador del responsable no cambia.
 
 Solo la cuenta con puesto 1 puede generar contraseñas temporales. En Ajustes introduce el correo que se usará como identificador de acceso. Comprueba personalmente la identidad de la destinataria, ya que el sistema no verifica que sea propietaria del buzón. Comparte el mensaje únicamente en su chat privado. La clave temporal es de un solo uso y vence a los 60 minutos como máximo. Si se extravía, cancela la invitación o genera otra clave.
 
