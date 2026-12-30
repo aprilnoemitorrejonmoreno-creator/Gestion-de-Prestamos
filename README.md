@@ -13,10 +13,13 @@ La aplicación usa el proyecto gestion-de-prestamos y se ejecuta con Node.js 24.
 
 Las migraciones de supabase/migrations ya están aplicadas. La sesión de la aplicación se cifra en el servidor y dura como máximo una hora. Cierra sesión al terminar.
 
-## Alta de las dos personas
+## Perfiles e invitaciones
 
-1. Invita a cada prestamista por separado. Una cuenta sin puesto no puede consultar la cartera.
-2. Después de comprobar su identidad y activación, usa supabase/autorizar.sql en el editor SQL administrativo. Indica el puesto libre (1 o 2) en destino y sustituye null en cuenta por el UUID confirmado entre comillas simples. La otra cuenta puede habilitarse más adelante.
+En Ajustes > Mi perfil cada persona guarda el nombre que se muestra en el menú y en Auditoría. Al cambiarlo, los movimientos anteriores también muestran el nombre actual. El identificador del responsable no cambia.
+
+Solo la cuenta con puesto 1 puede invitar por correo. En Ajustes > Invitar a la cartera introduce el correo y confirma que la persona debe consultar y modificar los registros compartidos. La lista permite reenviar o cancelar mientras el alta siga pendiente. Cancelar evita que esa invitación habilite la cartera, aunque el correo ya esté enviado.
+
+El enlace abre un formulario de nombre, contraseña y confirmación. Se requiere un correo invitado y confirmado, una contraseña guardada y el mismo identificador de Supabase Auth que figura en la invitación. El puesto se asigna automáticamente. No hay límite de dos cuentas. El script autorizar.sql queda reservado para la primera cuenta de una instalación nueva.
 
 ## Datos y cálculos
 
@@ -28,12 +31,15 @@ Los datos se actualizan al guardar, al recuperar el foco y cada 30 segundos con 
 
 npm test verifica las políticas de acceso, los pagos, los saldos y la auditoría en memoria, sin escribir en Supabase.
 
-## Netlify Free e invitaciones privadas
+## Netlify y correo de Supabase
 
-Publica únicamente public/ y la función de netlify/functions siguiendo netlify.toml. En Netlify configura SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY y SESSION_KEY (32 bytes aleatorios en hexadecimal, estables). Nunca subas .env, datos/ ni claves administrativas. Revisa el consumo mensual del plan gratuito.
+Publica public/ y netlify/functions según netlify.toml. Configura SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY y SESSION_KEY (32 bytes aleatorios en hexadecimal, estables). No subas archivos .env ni claves administrativas. Las invitaciones se tramitan mediante la función de Supabase segunda-prestamista. Comprueba la sesión con Auth dentro de la función y limita el envío al puesto 1 en PostgreSQL. Al desplegarla configura verify_jwt en false para que el controlador valide el token con getUser.
 
-En Supabase Auth configura Site URL con la dirección HTTPS definitiva. Desactiva el registro abierto. Verifica cada correo y la identidad del contacto de WhatsApp antes de invitarlo.
+Configuración inicial en Supabase Auth:
 
-Desde PowerShell ejecuta .\admin\enlace.ps1 y proporciona el sitio definitivo, el correo y una clave secreta temporal de este proyecto de Supabase en el campo oculto. La herramienta crea una invitación sin enviar correos y copia el mensaje al portapapeles. No compartas esa clave administrativa ni la configures en Netlify. Genera un enlace por vez y pega cada mensaje solamente en el chat privado correspondiente. Borra el historial del portapapeles al terminar y revoca la clave temporal.
+1. En URL Configuration, establece Site URL en https://cartera-personal-bo.netlify.app sin barra final y permite la URL de destino https://cartera-personal-bo.netlify.app/.
+2. Desactiva las altas públicas. Habilita el proveedor de correo, la confirmación de correo y configura un remitente SMTP para enviar a destinatarios externos al equipo de Supabase. Las credenciales del remitente solo se introducen en el panel de Supabase.
+3. En Email Templates > Invite user pega el contenido de supabase/templates/invite.html. El enlace debe contener #invitacion= seguido del TokenHash. La plantilla predeterminada no abre el formulario de Cartera.
+4. Comprueba el envío con una destinataria autorizada. No reenvíes enlaces privados ni los publiques.
 
-Tras la activación, comprueba los UUID y autoriza cada cuenta según el apartado de alta. La creación de contraseña por sí sola no habilita la lectura de la cartera. Para recuperar acceso verifica la identidad de la titular y ejecuta .\admin\enlace.ps1 -Tipo recovery con su correo ya registrado.
+Para recuperar una cuenta ya habilitada, verifica la identidad de la titular y ejecuta admin/enlace.ps1 con -Tipo recovery en la PC administradora. No uses el generador local para altas nuevas.

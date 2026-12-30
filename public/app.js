@@ -51,7 +51,7 @@ function settings() {
    .map(([k, v]) => `<option value="${k}">${v}</option>`)
    .join("")}</select></label>
  <p id="rule"></p><p>La tolerancia y el reparto se aplican también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>
- <p>Ambas cuentas comparten estos ajustes. Se guardan en Supabase.</p>`,
+ <p>Todas las cuentas comparten estos ajustes. Se guardan en Supabase.</p>`,
   );
   const f = main.querySelector("form");
   for (const key of ["plan", "metodo"]) f.elements[key].value = prefs[key];
@@ -70,6 +70,88 @@ function settings() {
     }[f.metodo.value];
   };
   f.oninput();
+  const profile = document.createElement("section");
+  profile.className = "panel prefs invite";
+  profile.innerHTML = `<h2>Mi perfil</h2><form><label class="wide">Tu nombre
+    <input name="nombre" autocomplete="name" required minlength="2" maxlength="80" value="${esc(data.nombre || "")}"></label>
+    <p>Este nombre aparecerá en el menú y en Auditoría.</p>
+    <button class="primary">Guardar nombre</button><aside role="status"></aside></form>`;
+  main.append(profile);
+  profile.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    const form = e.target;
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      data = await postAccount("/perfil", {nombre:form.elements.nombre.value.trim()});
+      updateIdentity();
+      form.querySelector("aside").textContent = "Nombre guardado.";
+    } catch (err) { form.querySelector("aside").textContent = err.message; }
+    finally { button.disabled = false; }
+  };
+  if (data.puesto === 1) invitationPanel();
+}
+
+function updateIdentity() {
+  const name = data.nombre || "Mi cuenta";
+  q(".identity b").textContent = name;
+  q(".identity span").textContent = name[0].toUpperCase();
+}
+
+async function postAccount(path, fields) {
+  const response = await api(path, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(fields),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || "No se pudo guardar. Inténtalo de nuevo.");
+  return result;
+}
+
+function invitationPanel() {
+  const panel = document.createElement("section");
+  panel.className = "panel prefs invite";
+  panel.innerHTML = `<h2>Invitar a la cartera</h2>
+    <p>La persona recibirá un correo para escribir su nombre y crear su contraseña. Al terminar podrá consultar y modificar toda la cartera.</p>
+    <form><label class="wide">Correo de la persona invitada
+    <input type="email" name="correo" autocomplete="off" required maxlength="254" placeholder="Correo electrónico"></label>
+    <button class="primary">Enviar invitación</button></form>
+    <p role="status" aria-live="polite"></p>
+    <div class="people"></div><button type="button" data-action="estado">Actualizar lista</button>`;
+  main.append(panel);
+  const form = panel.querySelector("form");
+  const status = panel.querySelector("[role=status]");
+  const people = panel.querySelector(".people");
+  let busy = false;
+  async function request(accion, correo, version) {
+    if (busy) return;
+    if (accion === "invitar" && !confirm("¿Enviar la invitación a " + correo + "? Al crear su contraseña tendrá acceso a toda la cartera.")) return;
+    if (accion === "cancelar" && !confirm("¿Cancelar el acceso pendiente de " + correo + "?")) return;
+    busy = true;
+    panel.inert = true;
+    status.textContent = accion === "invitar" ? "Enviando invitación…" : "Consultando…";
+    try {
+      const result = await postAccount("/invitaciones", {accion, correo, version});
+      people.innerHTML = result.pendientes.map(x => `<article>
+        <div><b>${esc(x.correo)}</b><small>${x.enviada ? "Pendiente de activación" : "Envío sin confirmar"}</small></div>
+        <div class="actions"><button data-action="invitar" data-version="${x.version}">Reenviar</button>
+        <button data-action="cancelar" data-version="${x.version}">Cancelar</button></div></article>`).join("") +
+        result.activas.map(x => `<article><div><b>${esc(x.nombre || x.correo)}</b><small>${esc(x.correo)}</small></div><span>Activa</span></article>`).join("");
+      people.onclick = e => {
+        const action = e.target.closest("[data-version]");
+        if (!action) return;
+        const x = result.pendientes.find(x => x.version === Number(action.dataset.version));
+        if (x) request(action.dataset.action, x.correo, x.version);
+      };
+      if (accion === "invitar") form.reset();
+      status.textContent = accion === "invitar" ? "Invitación enviada a " + correo :
+        accion === "cancelar" ? "Invitación cancelada." :
+        people.children.length ? "" : "Todavía no hay otras cuentas.";
+    } catch (err) { status.textContent = err.message; }
+    finally { busy = false; panel.inert = false; }
+  }
+  form.onsubmit = e => { e.preventDefault(); request("invitar", form.elements.correo.value.trim()); };
+  panel.querySelector('[data-action="estado"]').onclick = () => request("estado");
+  request("estado");
 }
 let addDays;
 const plan = (p) =>
@@ -340,6 +422,7 @@ function audit() {
   return `<section class="panel"><div class="heading"><h2>Actividad reciente</h2><p>Últimos 100 cambios · Hora de Bolivia</p></div>${rows.length ? table("Fecha y hora|Responsable|Acción|Registro", rows) : blank("Sin actividad registrada", "Los cambios de la cartera aparecerán aquí.")}</section>`;
 }
 function render() {
+  if (q(".identity")) updateIdentity();
   clients = page === "clientes";
   const ps = data.prestamos;
   const today = new Date(data.hoy + "T12:00").toLocaleDateString("es-BO", {
@@ -829,7 +912,7 @@ function presentation() {
  <div class="welcome-top">${q("nav strong").outerHTML}<span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Acceso privado</span>${themeButton()}</div>
  <div class="welcome-hero">
  <div><h1>Tus préstamos,<br><em>en orden.</em></h1>
- <p>Organiza clientes, préstamos y pagos en un solo lugar. Las dos prestamistas pueden consultar los mismos saldos y vencimientos.</p>
+ <p>Organiza clientes, préstamos y pagos en un solo lugar. Las prestamistas pueden consultar los mismos saldos y vencimientos.</p>
  <a class="enter" href="#acceso">Ingresar ${icon("arrow")}</a></div>
  ${ledgerGraphic()}</div>
  <div class="welcome-features">${sections.map(([key, name, desc]) => `<article><span>${icon(key)}</span><div><h2>${name}</h2><p>${desc}</p></div></article>`).join("")}</div>
@@ -889,7 +972,7 @@ function accessCard() {
     ${q("nav strong").outerHTML}
     <div class="intro-copy"><span class="eyebrow">GESTIÓN PERSONAL DE PRÉSTAMOS</span>
       <h2>Tus préstamos, <em>ordenados y bajo control</em></h2>
-      <p>Las dos prestamistas pueden organizar clientes, préstamos y pagos en un solo lugar.</p>
+      <p>Las prestamistas pueden organizar clientes, préstamos y pagos en un solo lugar.</p>
     </div>
     <ul class="intro-blocks">${features.map(([key, title, desc]) => `<li><span>${icon(key)}</span><div><b>${title}</b><p>${desc}</p></div></li>`).join("")}</ul>
     <svg class="access-waves" viewBox="0 0 750 300" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor">${waves}</svg>
@@ -932,15 +1015,16 @@ function recovery(token, invite) {
     help = q("#access-help"),
     submit = form.querySelector("[type=submit]");
   q(".forgot").remove();
-  title.textContent = invite ? "Crea tu contraseña" : token === null ? "Recuperar acceso" : "Nueva contraseña";
+  title.textContent = invite ? "Crea tu cuenta" : token === null ? "Recuperar acceso" : "Nueva contraseña";
   help.textContent = token === null
     ? "Pide un enlace privado a quien administra los accesos de la cartera. Verifica tu identidad y no compartas el enlace."
-    : "Elige una contraseña de al menos 8 caracteres.";
+    : invite ? "Escribe tu nombre y elige una contraseña de al menos 8 caracteres." : "Elige una contraseña de al menos 8 caracteres.";
   if (token === null) {
     form.innerHTML = '<a class="return-login" href="#acceso">Volver a iniciar sesión</a>';
     return;
   }
-  q("#email-field").remove();
+  if (invite) q("#email-field").innerHTML = '<label for="nombre">Tu nombre</label><div class="entry"><input id="nombre" name="nombre" required minlength="2" maxlength="80" autocomplete="name" placeholder="Nombre y apellido"></div>';
+  else q("#email-field").remove();
   q("#pass").autocomplete = "new-password";
   q("#pass").minLength = 8;
   q("#password-field").insertAdjacentHTML("afterend",
@@ -971,7 +1055,7 @@ function recovery(token, invite) {
       const res = await fetch(invite ? "/invitacion" : "/restablecer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: form.elements.password.value, token }),
+        body: JSON.stringify({ nombre: form.elements.nombre?.value.trim(), password: form.elements.password.value, token }),
       });
       const result = await res.json();
       if (!res.ok) {
@@ -984,7 +1068,7 @@ function recovery(token, invite) {
       form.remove();
       title.textContent = invite ? "Contraseña creada" : "Contraseña actualizada";
       help.textContent = invite
-        ? "Avisa a quien te invitó para que habilite tu acceso. Después, entra con tu correo y contraseña."
+        ? "Tu acceso está activo. Entra con el correo de la invitación y tu contraseña."
         : "Inicia sesión con tu correo y tu nueva contraseña.";
       back.focus();
     } catch {
@@ -1078,7 +1162,7 @@ async function logoutReal() {
 }
 function showAccount(result) {
   data = result;
-  shell("Prestamista " + data.puesto, logoutReal);
+  shell(data.nombre || "Mi cuenta", logoutReal);
   render();
   let busy = false;
   const refresh = async () => {

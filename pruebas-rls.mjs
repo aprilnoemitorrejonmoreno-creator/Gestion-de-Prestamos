@@ -8,8 +8,8 @@ const sql = readdirSync("supabase/migrations").filter(x => x.endsWith(".sql")).s
 // La segunda usa identificadores enteros de prueba en lugar de identidades Auth.
 async function setup(type) {
   const db = new PGlite();
-  await db.exec(`create role anon; create role authenticated; create schema auth;
- create table auth.users(id ${type} primary key);
+  await db.exec(`create role service_role; create role anon; create role authenticated; create schema auth;
+ create table auth.users(id ${type} primary key, email text, invited_at timestamptz, email_confirmed_at timestamptz, deleted_at timestamptz, is_anonymous boolean default false, encrypted_password text);
  create function auth.uid() returns ${type} language sql stable as
  $$ select nullif(current_setting('test.actor',true),'')::${type} $$;
  grant usage on schema auth to authenticated;`);
@@ -33,7 +33,7 @@ const run = (sql) => db.exec(sql);
 const state = async () =>
   expand((await db.query("select public.cartera_estado() as s")).rows[0].s);
 await run(
-  "insert into auth.users values(1),(2),(3); insert into cartera_priv.accesos values(1,1),(2,2);set role authenticated;set test.actor='1'",
+  "insert into auth.users values(1),(2),(3); insert into cartera_priv.accesos(puesto,usuario) values(1,1),(2,2);set role authenticated;set test.actor='1'",
 );
 await run(
   "insert into public.cartera_clientes(nombre,documento) values('Prueba','TEST'); insert into public.cartera_prestamos(cliente,capital,tasa,inicio,primera,numero,plan) values(1,100000,525,'2024-01-01','2024-01-31',3,'monthly')",
@@ -80,7 +80,29 @@ await assert.rejects(
   run("insert into public.cartera_clientes(nombre,documento) values('X','Y')"),
   /row-level security/,
 );
+const invite = async args => (await db.query("select public.cartera_invitaciones("+args+") as r")).rows[0].r;
+const profile = async () => (await db.query("select public.cartera_perfil('Ana Rojas') as ok")).rows[0].ok;
+await assert.rejects(invite("1,'estado'"), /permission denied/);
+assert.equal(await profile(),false);
+await run("reset role;update auth.users set email='tres@example.invalid',invited_at=now() where id=3;set role service_role");
+await assert.rejects(invite("2,'estado'"), /Sin permiso/);
+await invite("1,'reservar','tres@example.invalid'");
+await invite("1,'vincular','tres@example.invalid',1,3");
+await invite("1,'cancelar','tres@example.invalid',1");
+await run("set role authenticated");
+assert.equal(await profile(),false);
+await run("set role service_role");
+await invite("1,'reservar','tres@example.invalid'");
+await assert.rejects(invite("1,'vincular','tres@example.invalid',1,3"), /Actualiza/);
+await invite("1,'vincular','tres@example.invalid',2,3");
+await run("set role authenticated");
+assert.equal(await profile(),false);
+await run("reset role; update auth.users set email_confirmed_at=now(),encrypted_password='ok' where id=3; set role authenticated");
+assert.equal(await profile(),true);
+assert.equal((await state()).puesto,3);
+assert.equal((await state()).nombre,'Ana Rojas');
+assert.equal((await state()).actividad[0].usuario,'Ana Rojas');
+await run("set role service_role");
+assert.equal((await invite("1,'estado'")).pendientes.length,0);
 await db.close();
-console.log(
-  "OK: migración, RLS, auditoría, dos roles simulados, saldo y sobrepago",
-);
+console.log("OK: RLS, auditoría, pagos, invitaciones, tercera cuenta y nombres");

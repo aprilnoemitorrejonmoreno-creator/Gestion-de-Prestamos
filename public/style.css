@@ -1596,3 +1596,17 @@ dialog:has(.kardex) { width:min(1080px,96%); }
  .kardex td[data-label]:before { display:block; margin-bottom:3px; }
  .kardex select { min-width:0; width:100%; }
 }
+
+.invite { margin-top:20px; overflow-wrap:anywhere; }
+.invite .actions { display:flex; flex-wrap:wrap; gap:10px; }
+.invite p { line-height:1.55; color:var(--mute); }
+.invite strong { color:var(--ink); }
+.invite [role=status]:empty { display:none; }
+.invite [inert] { opacity:.65; }
+@media(max-width:600px) { .invite .actions button { width:100%; } }
+
+.people article { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:16px 0; border-top:1px solid var(--edge); }
+.people small { display:block; margin-top:4px; color:var(--mute); }
+.invite .people { margin-bottom:12px; }
+.invite form button { justify-self:start; }
+.identity b { overflow-wrap:anywhere; }

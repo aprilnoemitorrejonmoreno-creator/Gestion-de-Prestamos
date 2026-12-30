@@ -87,6 +87,9 @@ export async function shared(path, req, b, cents) {
         fail(400, "El enlace no es válido. Solicita uno nuevo.");
       if (typeof b.password !== "string" || b.password.length < 8)
         fail(400, "Usa al menos 8 caracteres.");
+      const nombre = String(b.nombre || "").trim().replace(/\s+/g, " ");
+      if (invite && (nombre.length < 2 || nombre.length > 80))
+        fail(400, "Escribe tu nombre (de 2 a 80 caracteres).");
       const verified = await client.auth.verifyOtp({
         type: invite ? "invite" : "recovery",
         token_hash: b.token,
@@ -96,12 +99,18 @@ export async function shared(path, req, b, cents) {
       try {
         const { error } = await client.auth.updateUser({
           password: b.password,
+          ...(invite ? { data: { nombre } } : {}),
         });
         if (error)
           fail(
             400,
             "No se pudo cambiar la contraseña. Solicita un enlace nuevo y elige una contraseña diferente.",
           );
+        if (invite) {
+          const result = await client.rpc("cartera_perfil", { nuevo: nombre });
+          if (result.error || !result.data)
+            fail(409, "Contraseña guardada. Inicia sesión para completar el alta o consulta con quien te invitó.");
+        }
         return { ok: true };
       } finally {
         await client.auth.signOut({ scope: "local" });
@@ -114,7 +123,16 @@ export async function shared(path, req, b, cents) {
     if (error)
       fail(401, "No se pudo iniciar sesión. Revisa el correo y la contraseña.");
     try {
-      const result = await snapshot(client);
+      let result;
+      try { result = await snapshot(client); }
+      catch (e) {
+        // Reintenta un alta interrumpida. La base verifica el UUID y el correo, no los metadatos.
+        const nombre = login.user.user_metadata?.nombre;
+        if (e.status !== 403 || !nombre) throw e;
+        const activation = await client.rpc("cartera_perfil", { nuevo: nombre });
+        if (!activation.data) throw e;
+        result = await snapshot(client);
+      }
       const session = seal(login.session);
       return { ...result, session };
     } catch (e) {
@@ -132,6 +150,24 @@ export async function shared(path, req, b, cents) {
   }
   if (req.method === "GET" && path === "/datos") return snapshot(client);
   if (req.method !== "POST") fail(405, "Método no permitido.");
+  if (path === "/perfil") {
+    const nombre = String(b.nombre || "").trim().replace(/\s+/g, " ");
+    if (nombre.length < 2 || nombre.length > 80) fail(400, "Revisa tu nombre.");
+    const result = await client.rpc("cartera_perfil", { nuevo: nombre });
+    if (!result.data || result.error) fail(400, "No se pudo actualizar el nombre.");
+    return snapshot(client);
+  }
+  if (path === "/invitaciones") {
+    const response = await fetch(url + "/functions/v1/segunda-prestamista", {
+      method: "POST",
+      headers: { apikey: token, Authorization: "Bearer " + saved.access_token, "Content-Type": "application/json" },
+      body: JSON.stringify({ accion: b.accion, correo: b.correo, version: b.version }),
+    });
+    const result = await response.json();
+    if (!response.ok) fail(response.status === 403 ? 400 : response.status,
+      result.error || "No se pudo gestionar la invitación.");
+    return result;
+  }
   let query;
   switch (path) {
     case "/clientes":
