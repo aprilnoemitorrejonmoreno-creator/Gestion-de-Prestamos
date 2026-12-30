@@ -146,13 +146,42 @@ async function postAccount(path, fields) {
   return result;
 }
 
+function validateEmailField(field, container) {
+  const hint = document.createElement("div");
+  hint.id = "email-error";
+  hint.setAttribute("role", "alert");
+  container.append(hint);
+  field.setAttribute("aria-describedby", hint.id);
+  field.form.noValidate = true;
+  function validate() {
+    const trimmed = field.value.trim();
+    if (trimmed !== field.value) field.value = trimmed;
+    const valid = correoValido(trimmed) && !field.validity.typeMismatch;
+    field.setAttribute("aria-invalid", String(!valid));
+    hint.textContent = valid ? "" : errorCorreo;
+    return valid;
+  }
+  field.addEventListener("blur", validate);
+  field.addEventListener("input", () => {
+    if (hint.textContent && correoValido(field.value) && !field.validity.typeMismatch) {
+      field.setAttribute("aria-invalid", "false");
+      hint.textContent = "";
+    }
+  });
+  return () => {
+    if (validate()) return true;
+    field.focus();
+    return false;
+  };
+}
+
 function invitationPanel() {
   const panel = document.createElement("section");
   panel.className = "settings-grid invite";
   panel.innerHTML = `<section class="panel prefs"><h2>${icon("invitaciones")}Nueva invitación</h2>
     <p>Escribe el correo que usará para entrar. Comparte la contraseña temporal en privado. Al crear su propia contraseña podrá consultar y modificar toda la cartera.</p>
     <form><label class="wide">Correo de la persona invitada
-    <input type="email" name="correo" autocomplete="off" required maxlength="254" placeholder="Correo electrónico"></label>
+    <input type="email" name="correo" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="Correo electrónico"></label>
     <button class="primary">Generar contraseña temporal</button></form>
     <p role="status" aria-live="polite"></p>
     <div class="share-invite" hidden></div>
@@ -227,7 +256,12 @@ function invitationPanel() {
     } catch (err) { status.textContent = userMessage(err); }
     finally { busy = false; panel.inert = false; }
   }
-  form.onsubmit = e => { e.preventDefault(); request("invitar", form.elements.correo.value.trim()); };
+  const email = form.elements.correo;
+  const validate = validateEmailField(email, email.closest("label"));
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (validate()) request("invitar", email.value);
+  };
   panel.querySelector('[data-action="estado"]').onclick = () => request("estado");
   request("estado");
 }
@@ -1286,31 +1320,13 @@ async function realAccess() {
   const submit = form.querySelector("[type=submit]");
   const email = form.elements.email;
   const alert = form.querySelector("aside");
-  const hint = document.createElement("div");
-  hint.id = "email-error";
-  hint.setAttribute("role", "alert");
-  q("#email-field").append(hint);
-  email.setAttribute("aria-describedby", hint.id);
-  form.noValidate = true;
-  function markInvalid(invalid) {
-    email.setAttribute("aria-invalid", String(invalid));
-    hint.textContent = invalid ? errorCorreo : "";
-  }
-  email.oninput = () => {
-    alert.textContent = "";
-    if (hint.textContent && correoValido(email.value)) markInvalid(false);
-  };
+  const validate = validateEmailField(email, q("#email-field"));
+  email.addEventListener("input", () => { alert.textContent = ""; });
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (submit.disabled) return;
     alert.textContent = "";
-    email.value = email.value.trim();
-    if (!correoValido(email.value) || email.validity.typeMismatch) {
-      markInvalid(true);
-      email.focus();
-      return;
-    }
-    markInvalid(false);
+    if (!validate()) return;
     if (!form.elements.password.reportValidity()) return;
     submit.disabled = true;
     form.setAttribute("aria-busy", "true");

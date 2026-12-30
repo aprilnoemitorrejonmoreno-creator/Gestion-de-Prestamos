@@ -1,4 +1,4 @@
-export const errorCorreo = "Ingresa un correo electrónico válido, por ejemplo nombre@dominio.com";
+export const errorCorreo = "Ingresa un correo electrónico válido";
 export const errorAcceso = "Correo o contraseña incorrectos. Revisa los datos e inténtalo de nuevo.";
 
 export function correoValido(valor) {

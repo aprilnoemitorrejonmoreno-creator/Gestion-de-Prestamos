@@ -1779,3 +1779,9 @@ dialog.logout-confirm {
 .logout-confirm p {margin:10px auto 24px;max-width:30ch;color:var(--mute);line-height:1.55}
 .logout-confirm form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
 .logout-confirm form button {grid-column:auto;min-height:46px;padding:10px 6px}
+
+.invite #email-error {font-weight:400}
+body:not(.locked) .invite input[aria-invalid="true"] {
+  border-color:#d44b40;
+  box-shadow:0 0 0 3px #d44b4021;
+}

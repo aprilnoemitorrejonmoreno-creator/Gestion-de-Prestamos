@@ -11,9 +11,12 @@ globalThis.fetch = async (_, opts) => {
   return Response.json({ message: "Detalle interno" }, { status: 400 });
 };
 try {
+  assert.equal(errorCorreo, "Ingresa un correo electrónico válido");
   const login = email => shared("/login", { method: "POST", headers: {} }, { email, password: "local" });
   for (const valor of [null, "", "  ", "nombre", "a@", "a@b", "@b.com", "a@b..com", "a@@b.com", "a b@c.com"]) {
     await assert.rejects(login(valor), { status: 400, message: errorCorreo });
+    await assert.rejects(shared("/invitaciones", {method:"POST", headers:{}},
+      {accion:"invitar", correo:valor}), {status:400, message:errorCorreo});
   }
   for (const path of ["/invitacion", "/restablecer", "/cambiar-clave"]) {
     for (const password of ["", "abcdefg", "1234567", "abc1234", "😀".repeat(7)]) {

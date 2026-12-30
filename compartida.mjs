@@ -93,6 +93,10 @@ async function temporaryToken(url, apikey, correo, clave) {
 
 export async function shared(path, req, b, cents) {
   if (path === "/login" && !correoValido(b?.email)) fail(400, errorCorreo);
+  if (path === "/invitaciones" && b?.accion === "invitar") {
+    if (!correoValido(b.correo)) fail(400, errorCorreo);
+    b = { ...b, correo: b.correo.trim() };
+  }
   if (["/invitacion","/restablecer","/cambiar-clave"].includes(path) &&
       (typeof b?.password !== "string" || Array.from(b.password).length < 8))
     fail(400, "La contraseña debe tener al menos 8 caracteres");
