@@ -144,7 +144,7 @@ async function postAccount(path, fields) {
 function invitationPanel() {
   const panel = document.createElement("section");
   panel.className = "panel prefs invite";
-  panel.innerHTML = `<h2>Invitar a la cartera</h2>
+  panel.innerHTML = `<h2>${icon("clientes")}Invitar a la cartera</h2>
     <p>Escribe el correo que usará para entrar. Comparte la contraseña temporal en privado. Al crear su propia contraseña podrá consultar y modificar toda la cartera.</p>
     <form><label class="wide">Correo de la persona invitada
     <input type="email" name="correo" autocomplete="off" required maxlength="254" placeholder="Correo electrónico"></label>
@@ -350,12 +350,8 @@ const paths = {
 };
 const icon = (k) =>
   `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
-const systemTheme=matchMedia("(prefers-color-scheme: dark)")
-const themeKey="cartera.tema"
-let manualTheme
-try { manualTheme=localStorage.getItem(themeKey) } catch {}
 function applyTheme(){
-  document.documentElement.dataset.theme=manualTheme==="dark"||manualTheme==="light"?manualTheme:systemTheme.matches?"dark":"light"
+  setInitialTheme()
   const button=q(".theme-switch")
   if(button){
     button.outerHTML=themeButton()
@@ -373,6 +369,19 @@ window.addEventListener("storage",event=>{
  if(event.key===themeKey){manualTheme=event.newValue;applyTheme()}
 })
 let page = "resumen";
+function clearSession() {
+  for (const key of ["carteraSession","cartera.page","cartera.filter"]) sessionStorage.removeItem(key);
+}
+function startupError() {
+  if (!document.body.classList.contains("locked")) return;
+  main.innerHTML = `<div class="startup" role="alert">
+    ${icon("clock")}<h2>No se pudo abrir Cartera</h2>
+    <p>Comprueba tu conexión y vuelve a intentarlo.</p>
+    <div class="actions"><button class="primary" id="retry">Reintentar</button>
+    ${sessionStorage.getItem("carteraSession") ? '<button id="exit">Cerrar sesión</button>' : ""}</div></div>`;
+  q("#retry").onclick = () => location.reload();
+  if (q("#exit")) q("#exit").onclick = logoutReal;
+}
 function shell(user, exit) {
   document.body.classList.remove("locked", "welcome");
   q("nav").innerHTML =
@@ -391,6 +400,7 @@ function shell(user, exit) {
   q("#logout").onclick = exit;
   q("#menu").onclick = () => drawer(true);
   window.matchMedia("(max-width:1050px)").onchange = () => drawer(false);
+  drawer(false);
   q("#shade").onclick = () => drawer(false);
   q("#finder").onclick = () => {
     navigate("clientes");
@@ -405,10 +415,16 @@ function shell(user, exit) {
   };
 }
 function drawer(open) {
+  const wasOpen = document.body.classList.contains("open");
   document.body.classList.toggle("open", open);
   q("#shade").hidden = !open;
   q("#menu").setAttribute("aria-expanded", String(open));
+  const mobile = matchMedia("(max-width:1050px)").matches;
+  q("header").inert = mobile && !open;
+  main.inert = open;
+  q(".toolbar").inert = open;
   if (open) q("nav .on")?.focus();
+  else if (mobile && wasOpen) q("#menu").focus({preventScroll:true});
 }
 function navigate(key) {
   drawer(false);
@@ -493,6 +509,9 @@ function audit() {
   return `<section class="panel"><div class="heading"><h2>Actividad reciente</h2><p>Últimos 100 cambios · Hora de Bolivia</p></div>${rows.length ? table("Fecha y hora|Responsable|Acción|Registro", rows) : blank("Sin actividad registrada", "Los cambios de la cartera aparecerán aquí.")}</section>`;
 }
 function render() {
+  sessionStorage.setItem("cartera.page",page);
+  sessionStorage.setItem("cartera.filter",filter);
+  document.title = pages[page] + " · Cartera";
   if (q(".identity")) updateIdentity();
   clients = page === "clientes";
   const ps = data.prestamos;
@@ -513,7 +532,16 @@ function render() {
       ? btn("elegir", "+ Registrar pago", "", "primary")
       : "",
   };
-  main.innerHTML = `<div class="row title"><div><h1>${pages[page]}</h1><p>${page === "perfil" ? "Administra tus datos y la seguridad de tu cuenta." : today}</p></div><div class="actions">${actions[page] || ""}</div></div>`;
+  const subtitles = {
+    resumen: today,
+    clientes: "Consulta los datos y el historial de cada cliente.",
+    inicio: "Revisa los saldos, los vencimientos y el estado de cada préstamo.",
+    pagos: "Consulta los abonos y su distribución entre capital e intereses.",
+    auditoria: "Consulta quién realizó cada cambio y cuándo.",
+    ajustes: data.puesto === 1 ? "Configura las condiciones de pago y los accesos." : "Configura las condiciones de pago.",
+    perfil: "Administra tus datos y la seguridad de tu cuenta."
+  };
+  main.innerHTML = `<div class="row title"><div class="page-id"><span>${icon(page)}</span><div><h1>${pages[page]}</h1><p>${subtitles[page]}</p></div></div><div class="actions">${actions[page] || ""}</div></div>`;
   if (page === "resumen") {
     main.insertAdjacentHTML("beforeend", dashboard());
     return;
@@ -521,6 +549,11 @@ function render() {
   if (page === "perfil") return myProfile();
   if (page === "ajustes") {
     settings();
+    const panels = main.querySelectorAll(".prefs");
+    const group = document.createElement("div");
+    group.className = "settings-grid";
+    group.append(...panels);
+    main.append(group);
     return;
   }
   if (page === "auditoria") {
@@ -529,8 +562,9 @@ function render() {
   }
   main.insertAdjacentHTML(
     "beforeend",
-    `<section class="panel"><div class="tools">${clients ? `<h2>Directorio (${data.clientes.length})</h2>` : page === "pagos" ? `<h2>Historial de pagos (${payments().length})</h2>` : ["Todos", "Al día", "Atrasado", "Pagado"].map((s) => btn("filtrar", s + " · " + ps.filter((p) => matches(p, s)).length, s, s === filter ? "on" : "")).join("")}<input type="search" aria-label="Buscar cliente" placeholder="Nombre, documento o teléfono" value="${esc(term)}"></div><section id="list"></section></section>`,
+    `<section class="panel"><div class="tools">${clients ? `<h2>Directorio (${data.clientes.length})</h2>` : page === "pagos" ? `<h2>Historial de pagos (${payments().length})</h2>` : ["Todos", "Al día", "Atrasado", "Pagado"].map((s) => btn("filtrar", s + " · " + ps.filter((p) => matches(p, s)).length, s, s === filter ? "on" : "")).join("")}<div class="search-wrap">${icon("buscar")}<input type="search" aria-label="Buscar cliente" placeholder="Nombre, documento o teléfono" value="${esc(term)}"></div></div><section id="list"></section></section>`,
   );
+  document.querySelectorAll(".tools [data-a=filtrar]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.id === filter)));
   q("[type=search]").oninput = (e) => {
     term = e.target.value;
     list();
@@ -538,6 +572,7 @@ function render() {
   list();
 }
 function list() {
+
   const normalize = (v) =>
     v
       .normalize("NFD")
@@ -720,7 +755,7 @@ function form(title, path, html, id) {
   if (path === "ajustes")
     main.insertAdjacentHTML(
       "beforeend",
-      `<section class="panel prefs"><h2>${title}</h2>${markup}</section>`,
+      `<section class="panel prefs"><h2>${icon("ajustes")}${title}</h2>${markup}</section>`,
     );
   else modal(title, markup);
   const current =
@@ -816,7 +851,12 @@ document.onclick = (e) => {
   if (a === "ver") return detail(p);
   if (a === "filtrar") {
     filter = b.dataset.id;
-    return render();
+    sessionStorage.setItem("cartera.filter", filter);
+    document.querySelectorAll(".tools [data-a=filtrar]").forEach(option => {
+      option.classList.toggle("on", option === b);
+      option.setAttribute("aria-pressed", String(option === b));
+    });
+    return list();
   }
   if (a === "nuevo" || !data.clientes.length)
     return form(
@@ -939,11 +979,11 @@ Promise.all([import("/calendario.mjs"), import("/correo.mjs")]).then(([module, c
         if (reset) history.replaceState(null, "", "#acceso");
         return recovery(token, invite);
       }
-      realAccess();
+      realAccess().catch(startupError);
     };
     window.addEventListener("hashchange", route);
     route();
-  });
+  }).catch(startupError);
 
 function ledgerGraphic() {
   const lines = Array.from(
@@ -1196,7 +1236,7 @@ async function api(path, options = {}) {
     headers: { ...options.headers, authorization: "Bearer " + token },
   });
   if ([401, 403].includes(response.status)) {
-    sessionStorage.removeItem("carteraSession");
+    clearSession();
     location.reload();
   }
   return response;
@@ -1204,13 +1244,16 @@ async function api(path, options = {}) {
 async function realAccess() {
   if (sessionStorage.getItem("carteraSession")) {
     try {
-      const response = await api("/datos");
+      const response = await api("/datos", {signal:AbortSignal.timeout(18000)});
       if (!response.ok) throw Error();
-      return showAccount(await response.json());
+      const result = await response.json();
+      const saved = sessionStorage.getItem("cartera.page");
+      if (Object.hasOwn(pages,saved)) page = saved;
+      const status = sessionStorage.getItem("cartera.filter");
+      if (page === "inicio" && ["Al día","Atrasado","Pagado"].includes(status)) filter = status;
+      return showAccount(result);
     } catch {
-      main.innerHTML =
-        '<p>No se pudo consultar la cartera. Recarga para reintentar.</p><button id="exit">Cerrar sesión</button>';
-      q("#exit").onclick = logoutReal;
+      startupError();
       return;
     }
   }
@@ -1263,6 +1306,7 @@ async function realAccess() {
         form.elements.password.type = "password";
         return recovery("", true, first);
       }
+      clearSession();
       sessionStorage.setItem("carteraSession", result.session);
       delete result.session;
       showAccount(result);
@@ -1277,10 +1321,11 @@ async function realAccess() {
   };
 }
 async function logoutReal() {
+  if (q("#shade")) drawer(false);
   const token = sessionStorage.getItem("carteraSession");
-  sessionStorage.removeItem("carteraSession");
+  clearSession();
   document.body.classList.add("locked");
-  main.textContent = "Cerrando sesión…";
+  main.innerHTML = '<div class="startup" role="status"><strong>Cartera</strong><p>Cerrando sesión…</p><div class="startup-track"></div></div>';
   try {
     await fetch("/logout", {
       method: "POST",
@@ -1316,7 +1361,10 @@ function showAccount(result) {
       const r = await api("/datos");
       if (!r.ok) throw Error();
       const next = await r.json();
+      q("#fecha").textContent = "";
       if (
+        page !== "perfil" && page !== "ajustes" &&
+        document.activeElement?.type !== "search" &&
         data === before &&
         !dlg.open &&
         sessionStorage.getItem("carteraSession") &&

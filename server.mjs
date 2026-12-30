@@ -16,12 +16,13 @@ createServer(async (req, res) => {
   }
   if (
     req.method === "GET" &&
-    ["/", "/app.js", "/style.css", "/calendario.mjs", "/correo.mjs"].includes(path)
+    ["/", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/correo.mjs"].includes(path)
   ) {
     res.setHeader(
       "Content-Type",
       {
         "/": "text/html",
+        "/tema.js": "text/javascript",
         "/app.js": "text/javascript",
         "/correo.mjs": "text/javascript",
         "/calendario.mjs": "text/javascript",

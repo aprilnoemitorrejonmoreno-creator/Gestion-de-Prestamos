@@ -4,6 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Cartera · Gestión de préstamos</title>
+    <script src="/tema.js"></script>
+    <link rel="modulepreload" href="/calendario.mjs" />
+    <link rel="modulepreload" href="/correo.mjs" />
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
   </head>
@@ -21,7 +24,15 @@
         >
       </nav>
     </header>
-    <main>Cargando cartera…</main>
+    <main>
+      <div class="startup" role="status">
+        <div class="startup-logo" aria-hidden="true"><i></i><i></i><i></i></div>
+        <strong>Cartera</strong>
+        <p>Preparando tu espacio…</p>
+        <div class="startup-track"></div>
+        <noscript>Activa JavaScript para abrir la aplicación.</noscript>
+      </div>
+    </main>
     <dialog></dialog>
     <output hidden></output>
   </body>
