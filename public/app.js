@@ -882,7 +882,9 @@ document.onclick = (e) => {
       id,
     );
 };
-  import("/calendario.mjs").then((module) => {
+let correoValido, errorCorreo, errorAcceso;
+Promise.all([import("/calendario.mjs"), import("/correo.mjs")]).then(([module, correo]) => {
+    ({ correoValido, errorCorreo, errorAcceso } = correo);
     ({ dueDate, addDays } = module);
     const route = () => {
       if (!document.body.classList.contains("locked")) return;
@@ -1148,10 +1150,35 @@ async function realAccess() {
   }
   const form = accessCard();
   const submit = form.querySelector("[type=submit]");
+  const email = form.elements.email;
+  const alert = form.querySelector("aside");
+  const hint = document.createElement("div");
+  hint.id = "email-error";
+  hint.setAttribute("role", "alert");
+  q("#email-field").append(hint);
+  email.setAttribute("aria-describedby", hint.id);
+  form.noValidate = true;
+  function markInvalid(invalid) {
+    email.setAttribute("aria-invalid", String(invalid));
+    hint.textContent = invalid ? errorCorreo : "";
+  }
+  email.oninput = () => {
+    alert.textContent = "";
+    if (hint.textContent && correoValido(email.value)) markInvalid(false);
+  };
   form.onsubmit = async (e) => {
     e.preventDefault();
+    if (submit.disabled) return;
+    alert.textContent = "";
+    email.value = email.value.trim();
+    if (!correoValido(email.value) || email.validity.typeMismatch) {
+      markInvalid(true);
+      email.focus();
+      return;
+    }
+    markInvalid(false);
+    if (!form.elements.password.reportValidity()) return;
     submit.disabled = true;
-    form.querySelector("aside").textContent = "";
     form.setAttribute("aria-busy", "true");
     try {
       const r = await fetch("/login", {
@@ -1161,10 +1188,7 @@ async function realAccess() {
       });
       const result = await r.json();
       if (!r.ok) {
-        form.querySelector("aside").textContent =
-          r.status === 401
-            ? "Correo o contraseña incorrectos. Revisa los datos e inténtalo de nuevo."
-            : result.error;
+        alert.textContent = r.status === 401 || r.status === 403 ? errorAcceso : result.error;
         form.elements.password.focus();
         return;
       }

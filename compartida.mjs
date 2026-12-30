@@ -1,3 +1,4 @@
+import { correoValido, errorCorreo, errorAcceso } from "./public/correo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { dueDate, addDays } from "./public/calendario.mjs";
@@ -87,6 +88,7 @@ async function temporaryToken(url, apikey, correo, clave) {
 }
 
 export async function shared(path, req, b, cents) {
+  if (path === "/login" && !correoValido(b?.email)) fail(400, errorCorreo);
   const key = req.headers.authorization?.replace(/^Bearer /, "");
   if (secret?.length !== 32) fail(503, "Falta configurar la sesión del servidor.");
   const url = process.env.SUPABASE_URL,
@@ -108,7 +110,7 @@ export async function shared(path, req, b, cents) {
     const correo = String(b.email || "").trim().toLowerCase();
     if (path === "/login" && /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password).trim())) {
       const valid = await temporaryToken(url,token,correo,String(b.password).trim());
-      if (!valid) fail(400,"La contraseña temporal no coincide, venció o ya se usó. Revisa el correo o pide una nueva.");
+      if (!valid) fail(401, errorAcceso);
       return { primerIngreso:true };
     }
     if (path === "/restablecer" || path === "/invitacion") {
@@ -158,7 +160,7 @@ export async function shared(path, req, b, cents) {
       password: String(b.password),
     });
     if (error)
-      fail(401, "No se pudo iniciar sesión. Revisa el correo y la contraseña.");
+      fail(401, errorAcceso);
     try {
       let result;
       try { result = await snapshot(client); }
@@ -174,6 +176,7 @@ export async function shared(path, req, b, cents) {
       return { ...result, session };
     } catch (e) {
       await client.auth.signOut({ scope: "local" });
+      if (e.status === 403 || e.status === 401) fail(401, errorAcceso);
       throw e;
     }
   }
