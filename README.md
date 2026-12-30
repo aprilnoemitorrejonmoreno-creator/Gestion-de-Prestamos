@@ -17,7 +17,7 @@ Las migraciones de supabase/migrations ya están aplicadas. La sesión de la apl
 
 En Mi perfil, desde el menú lateral, cada persona guarda el nombre que se muestra en el menú y en Auditoría. Al cambiarlo, los movimientos anteriores también muestran el nombre actual. El identificador del responsable no cambia.
 
-Solo la cuenta con puesto 1 puede generar contraseñas temporales. En Parámetros introduce el correo que se usará como identificador de acceso. Comprueba personalmente la identidad de la destinataria, ya que el sistema no verifica que sea propietaria del buzón. Comparte el mensaje únicamente en su chat privado. La clave temporal es de un solo uso y vence a los 60 minutos como máximo. Si se extravía, cancela la invitación o genera otra clave.
+Solo la cuenta con puesto 1 puede generar contraseñas temporales. En Invitaciones introduce el correo que se usará como identificador de acceso. Comprueba personalmente la identidad de la destinataria, ya que el sistema no verifica que sea propietaria del buzón. Comparte el mensaje únicamente en su chat privado. La clave temporal es de un solo uso y vence a los 60 minutos como máximo. Si se extravía, cancela la invitación o genera otra clave.
 
 En la pantalla de acceso se ingresa el correo y la clave temporal. La cartera permanece bloqueada hasta que la invitada escribe su nombre y elige una contraseña personal. Supabase verifica la invitación y la aplicación asigna el puesto automáticamente. El código de invitación se guarda cifrado y la clave temporal solo se muestra al generarla. No se necesita configurar SMTP.
 

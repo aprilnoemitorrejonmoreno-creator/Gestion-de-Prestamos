@@ -1588,12 +1588,12 @@ dialog:has(.kardex) { width:min(1080px,96%); }
  .kardex select { min-width:0; width:100%; }
 }
 
-.invite { margin-top:20px; overflow-wrap:anywhere; }
+.invite { overflow-wrap:anywhere; }
 .invite .actions { display:flex; flex-wrap:wrap; gap:10px; }
 .invite p { line-height:1.55; color:var(--mute); }
 .invite strong { color:var(--ink); }
 .invite [role=status]:empty { display:none; }
-.invite [inert] { opacity:.65; }
+.invite[inert] { opacity:.65; }
 @media(max-width:600px) { .invite .actions button { width:100%; } }
 
 .people article { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; padding:16px 0; border-top:1px solid var(--edge); }
@@ -1758,7 +1758,7 @@ dialog .balances {padding:15px;background:color-mix(in srgb,var(--blue) 5%,trans
 .settings-grid :is(#example,#rule) {border-left:3px solid var(--brand);padding:10px 14px;
  background:color-mix(in srgb,var(--blue) 6%,transparent);border-radius:0 9px 9px 0}
 @media(min-width:1180px){
- .settings-grid:has(.invite) {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .settings-grid.invite {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
 dialog.logout-confirm {

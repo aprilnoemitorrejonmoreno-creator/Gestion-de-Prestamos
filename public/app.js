@@ -76,7 +76,6 @@ function settings() {
     }[f.metodo.value];
   };
   f.oninput();
-  if (data.puesto === 1) invitationPanel();
 }
 
 function myProfile() {
@@ -149,15 +148,20 @@ async function postAccount(path, fields) {
 
 function invitationPanel() {
   const panel = document.createElement("section");
-  panel.className = "panel prefs invite";
-  panel.innerHTML = `<h2>${icon("clientes")}Invitar a la cartera</h2>
+  panel.className = "settings-grid invite";
+  panel.innerHTML = `<section class="panel prefs"><h2>${icon("invitaciones")}Nueva invitación</h2>
     <p>Escribe el correo que usará para entrar. Comparte la contraseña temporal en privado. Al crear su propia contraseña podrá consultar y modificar toda la cartera.</p>
     <form><label class="wide">Correo de la persona invitada
     <input type="email" name="correo" autocomplete="off" required maxlength="254" placeholder="Correo electrónico"></label>
     <button class="primary">Generar contraseña temporal</button></form>
     <p role="status" aria-live="polite"></p>
     <div class="share-invite" hidden></div>
-    <div class="people"></div><button type="button" data-action="estado">Actualizar lista</button>`;
+    </section>
+    <section class="panel prefs">
+      <h2>${icon("clientes")}Accesos a la cartera</h2>
+      <div class="people"></div>
+      <button type="button" data-action="estado">Actualizar lista</button>
+    </section>`;
   main.append(panel);
   const form = panel.querySelector("form");
   const status = panel.querySelector("[role=status]");
@@ -171,7 +175,7 @@ function invitationPanel() {
     if (!link) return;
     const message = "Entra en https://prestagest.netlify.app/#acceso\nCorreo: " + link.label + "\nContraseña temporal: " + link.password + "\nEn tu primer ingreso escribe tu nombre y crea una contraseña personal. Válida por 60 minutos. No la reenvíes.";
     share.innerHTML = `<b>Invitación para ${esc(link.label)}</b>
-      <p>Contraseña temporal · 60 minutos · Un solo uso</p><p>Verifica la identidad antes de compartirla. Al salir de Parámetros dejará de mostrarse.</p>
+      <p>Contraseña temporal · 60 minutos · Un solo uso</p><p>Verifica la identidad antes de compartirla. Copia o comparte el mensaje antes de salir de Invitaciones.</p>
       <div class="actions"><button type="button" class="primary">Compartir por WhatsApp</button>
       <button type="button">Copiar mensaje</button><button type="button">Ocultar</button></div>`;
     const [open, copy, hide] = share.querySelectorAll("button");
@@ -205,6 +209,7 @@ function invitationPanel() {
         <div class="actions"><button data-action="invitar" data-version="${x.version}">Nueva contraseña temporal</button>
         <button data-action="cancelar" data-version="${x.version}">Cancelar</button></div></article>`).join("") +
         result.activas.map(x => `<article><div><b>${esc(x.nombre || x.correo)}</b><small>${esc(x.correo)}</small></div><span>Activa</span></article>`).join("");
+      if (!people.children.length) people.innerHTML = "<p>Aún no hay otras cuentas ni invitaciones pendientes.</p>";
       people.onclick = e => {
         const action = e.target.closest("[data-version]");
         if (!action) return;
@@ -218,8 +223,7 @@ function invitationPanel() {
         delete result.temporal;
       }
       status.textContent = accion === "invitar" ? "Contraseña generada. No se envió ningún correo." :
-        accion === "cancelar" ? "Invitación cancelada." :
-        people.children.length ? "" : "Todavía no hay otras cuentas.";
+        accion === "cancelar" ? "Invitación cancelada." : "";
     } catch (err) { status.textContent = userMessage(err); }
     finally { busy = false; panel.inert = false; }
   }
@@ -335,6 +339,7 @@ const pages = {
   inicio: "Préstamos",
   pagos: "Pagos",
   auditoria: "Auditoría",
+  invitaciones: "Invitaciones",
   ajustes: "Parámetros",
   perfil: "Mi perfil",
 };
@@ -345,6 +350,7 @@ const paths = {
   inicio: "M6 3h9l4 4v14H5V3z M14 3v5h5 M9 12h6 M9 16h5",
   pagos: "M3 6h18v13H3z M3 10h18 M7 15h4",
   auditoria: "M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
+  invitaciones: "M9 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2 M19 7v6 M16 10h6",
   ajustes: "M3 7h4m4 0h10 M3 17h10m4 0h4 M7 4h4v6H7z M13 14h4v6h-4z",
   shield: "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-5",
   perfil: "M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1",
@@ -388,11 +394,15 @@ function startupError() {
   q("#retry").onclick = () => location.reload();
   if (q("#exit")) q("#exit").onclick = confirmLogout;
 }
+function canOpen(key, account = data) {
+  return Object.hasOwn(pages, key) && (key !== "invitaciones" || account.puesto === 1);
+}
 function shell(user, exit) {
   document.body.classList.remove("locked", "welcome");
   q("nav").innerHTML =
     q("nav strong").outerHTML +
     `<div class="links">${Object.entries(pages)
+      .filter(([key]) => canOpen(key))
       .map(([key, label]) => btn(key, icon(key) + label))
       .join("")}</div>
  <footer><div class="identity"><span>${esc(user[0].toUpperCase())}</span><div><b>${esc(user)}</b><small>Cartera compartida</small></div></div>
@@ -550,7 +560,8 @@ function render() {
     inicio: "Revisa los saldos, los vencimientos y el estado de cada préstamo.",
     pagos: "Consulta los abonos y su distribución entre capital e intereses.",
     auditoria: "Consulta quién realizó cada cambio y cuándo.",
-    ajustes: data.puesto === 1 ? "Configura las condiciones de pago y los accesos." : "Configura las condiciones de pago.",
+    invitaciones: "Invita a otras personas y revisa quién tiene acceso a la cartera.",
+    ajustes: "Configura las condiciones de pago.",
     perfil: "Administra tus datos y la seguridad de tu cuenta."
   };
   main.innerHTML = `<div class="row title"><div class="page-id"><span>${icon(page)}</span><div><h1>${pages[page]}</h1><p>${subtitles[page]}</p></div></div><div class="actions">${actions[page] || ""}</div></div>`;
@@ -558,6 +569,7 @@ function render() {
     main.insertAdjacentHTML("beforeend", dashboard());
     return;
   }
+  if (page === "invitaciones") return invitationPanel();
   if (page === "perfil") return myProfile();
   if (page === "ajustes") {
     settings();
@@ -840,7 +852,7 @@ document.onclick = (e) => {
     id = Number(b.dataset.id),
     p = data.prestamos.find((x) => x.id === id),
     today = data.hoy;
-  if (Object.hasOwn(pages, a)) return navigate(a);
+  if (canOpen(a)) return navigate(a);
   if (a === "elegir")
     return modal(
       "Registrar pago",
@@ -1261,7 +1273,7 @@ async function realAccess() {
       if (!response.ok) throw Error();
       const result = await response.json();
       const saved = sessionStorage.getItem("cartera.page");
-      if (Object.hasOwn(pages,saved)) page = saved;
+      if (canOpen(saved, result)) page = saved;
       const status = sessionStorage.getItem("cartera.filter");
       if (page === "inicio" && ["Al día","Atrasado","Pagado"].includes(status)) filter = status;
       return showAccount(result);
@@ -1378,10 +1390,11 @@ function showAccount(result) {
   data = result;
   shell(data.nombre || "Mi cuenta", confirmLogout);
   render();
+  const editing = () => ["ajustes", "perfil", "invitaciones"].includes(page);
   let busy = false;
   const refresh = async () => {
     if (
-      page === "ajustes" || page === "perfil" ||
+      editing() ||
       busy ||
       q(".logout-confirm[open]") ||
       dlg.open ||
@@ -1398,7 +1411,7 @@ function showAccount(result) {
       const next = await r.json();
       q("#fecha").textContent = "";
       if (
-        page !== "perfil" && page !== "ajustes" &&
+        !editing() &&
         document.activeElement?.type !== "search" &&
         data === before &&
         !q(".logout-confirm[open]") &&
