@@ -45,6 +45,15 @@ try {
   await assert.rejects(login("  ana+1@sub.dominio.com  "), { status: 401, message: errorAcceso });
   assert.equal(solicitudes.length, 1);
   assert.equal(solicitudes[0].email, "ana+1@sub.dominio.com");
+  const prevLoginFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => Response.json({ message: "Too Many Requests" }, { status: 429 });
+    await assert.rejects(login("ana@example.com"), { status: 429 });
+    globalThis.fetch = async () => Response.json({ message: "Bad Gateway" }, { status: 502 });
+    await assert.rejects(login("ana@example.com"), { status: 503 });
+  } finally {
+    globalThis.fetch = prevLoginFetch;
+  }
   console.log("OK: formato, espacios y rechazo de credenciales");
 
   // Flujo de recuperación: contraseña igual a la actual sin pedir otro código y sin extender los 5 minutos.

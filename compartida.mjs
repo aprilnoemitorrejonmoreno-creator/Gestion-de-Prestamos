@@ -239,8 +239,18 @@ export async function shared(path, req, b, cents) {
       email: String(b.email).trim(),
       password: String(b.password),
     });
-    if (error)
+    if (error) {
+      if (error.status === 429)
+        fail(429, "Demasiados intentos de acceso. Espera unos minutos e inténtalo de nuevo.");
+      if (error.name === "AuthRetryableFetchError" || error.status === 0 || error.status >= 500) {
+        console.error("login_auth_error", { name: error.name, status: error.status, code: error.code });
+        fail(503, "No se pudo conectar con el servicio de autenticación. Vuelve a intentarlo en unos segundos.");
+      }
+      if (error.code !== "invalid_credentials") {
+        console.error("login_rejected", { name: error.name, status: error.status, code: error.code });
+      }
       fail(401, errorAcceso);
+    }
     try {
       let result;
       try { result = await snapshot(client); }
