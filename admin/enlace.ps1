@@ -1,12 +1,12 @@
-param(
+﻿param(
   [Parameter(Mandatory)][string]$Sitio,
   [Parameter(Mandatory)][string]$Correo,
-  [ValidateSet("invite","recovery")][string]$Tipo="invite"
+  [ValidateSet("invite")][string]$Tipo="invite"
 )
 $ErrorActionPreference = "Stop"
 $Sitio = $Sitio.TrimEnd("/")
 if ($Sitio -cnotmatch '^https://[a-z0-9-]+\.netlify\.app$') {throw "Revisa el dominio definitivo de Netlify."}
-if ($Sitio -ne "https://prestagest.netlify.app") {throw "El sitio no corresponde a esta cartera."}
+if ($Sitio -ne "https://prestamosmoralba.netlify.app") {throw "El sitio no corresponde a esta cartera."}
 $landingResponse = Invoke-WebRequest -Uri "$Sitio/" -UseBasicParsing -MaximumRedirection 0
 if ($landingResponse.StatusCode -ne 200 -or $landingResponse.Content -notmatch '/app.js') {throw "La web no esta disponible."}
 $check = Invoke-WebRequest -Uri "$Sitio/invitacion" -Method Post -ContentType "application/json" -Body '{}' -SkipHttpErrorCheck
@@ -21,12 +21,12 @@ try {
     Write-Warning "No se genero el mensaje. No pegues el contenido del portapapeles en WhatsApp."
     return
   }
-  $ruta = if ($Tipo -eq "invite") {"invitacion"} else {"restablecer"}
+  $ruta = "invitacion"
   if ($url -isnot [string] -or !$url.StartsWith("$Sitio/#$ruta=")) {
     Write-Warning "No se pudo verificar el enlace."
     return
   }
-  $mensaje = if ($Tipo -eq "invite") {"Te invito a Cartera. Crea tu propia contraseña"} else {"Restablece tu contraseña de Cartera"}
+  $mensaje = "Te invito a Cartera. Crea tu propia contraseña"
   do {
     Set-Clipboard -Value "$mensaje. Este enlace es privado y de un solo uso. No lo compartas. $url"
     Write-Host "Mensaje copiado. Pegalo directamente en el chat privado de la destinataria con Ctrl+V. No se ha enviado nada."

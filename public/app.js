@@ -48,8 +48,12 @@ const methods = {
 };
 const paymentOptions = `<option value="single">Pago único</option><option value="weekly">Cuotas semanales</option><option value="fortnight">Cuotas quincenales (15 días)</option><option value="monthly">Cuotas mensuales</option>`;
 function userMessage(error) {
-  if (error instanceof TypeError || error instanceof SyntaxError || error instanceof DOMException)
-    return "No se pudo completar la solicitud. Revisa tu conexión y vuelve a intentarlo.";
+  if (error instanceof DOMException)
+    return "La solicitud tardó demasiado. Actualiza la página antes de reintentar para evitar duplicados.";
+  if (error instanceof SyntaxError)
+    return "El servidor devolvió una respuesta inesperada. Actualiza la página antes de reintentar.";
+  if (error instanceof TypeError)
+    return "No se pudo conectar con el servidor. Verifica que la aplicación esté activa y tu conexión.";
   return error.message;
 }
 
@@ -1218,15 +1222,18 @@ function form(title, path, html, id, record = null, cancel = false) {
   }
   current.querySelectorAll('input[type=date]').forEach(dateField);
   const validar = path === "clientes" ? validarFormularioCliente(current) : null;
+  let saving = false;
   current.onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
-    if (f.querySelector("[type=submit]").disabled) return;
+    const submit = f.querySelector("[type=submit]");
+    const alert = f.querySelector("aside");
+    if (saving || submit.disabled) return;
     if (validar && !validar()) return;
     const fields = Object.fromEntries(new FormData(f));
     if (record) {
       if (!fields.motivo.trim()) {
-        f.querySelector("aside").textContent = "Indica el motivo del cambio.";
+        alert.textContent = "Indica el motivo del cambio.";
         f.elements.motivo.focus();
         return;
       }
@@ -1241,7 +1248,10 @@ function form(title, path, html, id, record = null, cancel = false) {
         `Ya hay un pago de ${money(amount)} del ${date(fields.fecha)} en el préstamo #${id}. ¿Registrar otro abono distinto por el mismo monto?`
       )) return;
     }
-    f.querySelector("[type=submit]").disabled = true;
+    saving = true;
+    submit.disabled = true;
+    alert.textContent = "";
+    let result;
     try {
       const r = await api("/" + path, {
         method: "POST",
@@ -1252,47 +1262,58 @@ function form(title, path, html, id, record = null, cancel = false) {
           id,
         }),
       });
-      const result = await r.json();
+      try {
+        result = await r.json();
+      } catch {
+        throw Error(
+          r.ok
+            ? "El servidor respondió con un formato inesperado. Actualiza el listado antes de reintentar."
+            : `No se pudo completar la solicitud (HTTP ${r.status}). Vuelve a intentarlo.`,
+        );
+      }
       if (!r.ok && path === "clientes" && r.status === 409 && result.error?.includes("cédula")) {
         const ci = f.elements.documento;
         ci.setAttribute("aria-invalid", "true");
         ci.nextElementSibling.textContent = result.error;
         ci.focus();
-        f.querySelector("[type=submit]").disabled = false;
+        saving = false;
+        submit.disabled = false;
         return;
       }
-      if (!r.ok) throw Error(result.error);
-      data = result;
-      dlg.close();
-      term = "";
-      filter = "Todos";
-      if (record) {
-        render();
-        if (path === "clientes") profile(client(record.id));
-        else if (path === "prestamos" && cancel) profile(client(record.cliente));
-        else detail(data.prestamos.find(x => x.id === id));
-        return;
-      }
-      if (path === "prestamos") page = "inicio";
-      if (path === "clientes") page = "clientes";
-      render();
-      if (path !== "clientes" && path !== "ajustes")
-        detail(
-          path === "prestamos"
-            ? (data.prestamos.find((p) => p.id === result.guardado) ??
-                data.prestamos[0])
-            : data.prestamos.find((p) => p.id === id),
-        );
-      else {
-        clearTimeout(timer);
-        q("output").hidden = false;
-        q("output").textContent =
-          path === "ajustes" ? "Parámetros guardados" : "Cliente registrado";
-        timer = setTimeout(() => (q("output").hidden = true), 2400);
-      }
+      if (!r.ok) throw Error(result.error || `No se pudo guardar (HTTP ${r.status}).`);
     } catch (err) {
-      f.querySelector("aside").textContent = userMessage(err);
-      f.querySelector("[type=submit]").disabled = false;
+      alert.textContent = userMessage(err);
+      saving = false;
+      submit.disabled = false;
+      return;
+    }
+    data = result;
+    dlg.close();
+    term = "";
+    filter = "Todos";
+    if (record) {
+      render();
+      if (path === "clientes") profile(client(record.id));
+      else if (path === "prestamos" && cancel) profile(client(record.cliente));
+      else detail(data.prestamos.find(x => x.id === id));
+      return;
+    }
+    if (path === "prestamos") page = "inicio";
+    if (path === "clientes") page = "clientes";
+    render();
+    if (path !== "clientes" && path !== "ajustes")
+      detail(
+        path === "prestamos"
+          ? (data.prestamos.find((p) => p.id === result.guardado) ??
+              data.prestamos[0])
+          : data.prestamos.find((p) => p.id === id),
+      );
+    else {
+      clearTimeout(timer);
+      q("output").hidden = false;
+      q("output").textContent =
+        path === "ajustes" ? "Parámetros guardados" : "Cliente registrado";
+      timer = setTimeout(() => (q("output").hidden = true), 2400);
     }
   };
 }
@@ -1718,6 +1739,54 @@ async function recoveryRequest(fields) {
   return result;
 }
 
+function setupOtpField(field, onChange) {
+  const max = 6;
+  field.type = "text";
+  field.inputMode = "numeric";
+  field.autocomplete = "one-time-code";
+  field.maxLength = max;
+  field.pattern = "[0-9]{6}";
+  function sanitize() {
+    const pos = field.selectionStart ?? field.value.length;
+    const before = field.value;
+    const clean = before.replace(/[^0-9]/g, "").slice(0, max);
+    if (clean !== before) {
+      field.value = clean;
+      if (document.activeElement === field) {
+        const cursor = Math.min(before.slice(0, pos).replace(/[^0-9]/g, "").length, clean.length);
+        field.setSelectionRange(cursor, cursor);
+      }
+    }
+    onChange?.();
+  }
+  function check(event, text, trim = false) {
+    if (typeof text !== "string" || !text) return;
+    const value = trim ? text.trim() : text;
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    const nextLength = field.value.length - (end - start) + value.length;
+    if (!value || nextLength > max || /[^0-9]/.test(value)) {
+      event.preventDefault();
+      return;
+    }
+    if (value !== text && event.cancelable) {
+      event.preventDefault();
+      field.setRangeText(value, start, end, "end");
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+  }
+  field.addEventListener("paste", e => check(e, e.clipboardData?.getData("text/plain"), true));
+  field.addEventListener("drop", e => check(e, e.dataTransfer?.getData("text/plain"), true));
+  field.addEventListener("beforeinput", e => {
+    if (e.isComposing || e.inputType?.startsWith("delete")) return;
+    const fromTransfer = e.inputType === "insertFromPaste" || e.inputType === "insertFromDrop";
+    check(e, e.data ?? e.dataTransfer?.getData("text/plain"), fromTransfer);
+  });
+  field.addEventListener("input", sanitize);
+  field.addEventListener("compositionend", sanitize);
+  onChange?.();
+}
+
 function requestRecovery(previous = "", sent = false) {
   const form = accessCard();
   const title = q(".access-card h1");
@@ -1732,6 +1801,8 @@ function requestRecovery(previous = "", sent = false) {
     ? "Si existe una cuenta para " + previous + ", recibirás un código de seis dígitos. Revisa también el correo no deseado."
     : "Escribe el correo de tu cuenta para recibir un código de seis dígitos.";
   submit.textContent = sent ? "Verificar código" : "Enviar código";
+  let busy = false;
+  let syncSubmit = () => { submit.disabled = busy; };
   let validate;
   if (!sent) {
     const email = form.elements.email;
@@ -1742,30 +1813,34 @@ function requestRecovery(previous = "", sent = false) {
   } else {
     q("#email-field").innerHTML = `<label for="otp">Código de verificación</label>
       <div class="entry"><input id="otp" name="codigo" type="text" inputmode="numeric"
-        autocomplete="one-time-code" required pattern="[0-9]{6}" placeholder="––––––" aria-describedby="otp-error"></div>`;
+        autocomplete="one-time-code" required maxlength="6" pattern="[0-9]{6}" placeholder="––––––" aria-describedby="otp-error"></div>`;
     alert.id = "otp-error";
     const code = form.elements.codigo;
     form.noValidate = true;
-    validate = () => {
-      if (/^[0-9]{6}$/.test(code.value)) return true;
-      alert.textContent = "Ingresa los seis dígitos del código.";
-      code.setAttribute("aria-invalid","true");
-      code.focus();
-      return false;
-    };
-    code.oninput = () => {
-      code.value = code.value.replace(/\s/g,"");
-      status.textContent = "";
-      code.removeAttribute("aria-invalid");
-      alert.textContent = "";
-    };
-    code.focus({preventScroll:true});
     form.insertAdjacentHTML("beforeend", `<div class="recovery-options">
       <button type="button" id="resend">Reenviar código</button>
       <button type="button" id="change-email">Cambiar correo</button></div>
       <small role="status"></small>`);
     const resend = q("#resend");
     const status = form.querySelector("[role=status]");
+    syncSubmit = () => {
+      submit.disabled = busy || !/^[0-9]{6}$/.test(code.value);
+    };
+    validate = () => {
+      if (/^[0-9]{6}$/.test(code.value)) return true;
+      alert.textContent = "Ingresa los seis dígitos del código.";
+      code.setAttribute("aria-invalid","true");
+      code.focus();
+      syncSubmit();
+      return false;
+    };
+    setupOtpField(code, () => {
+      status.textContent = "";
+      code.removeAttribute("aria-invalid");
+      alert.textContent = "";
+      syncSubmit();
+    });
+    code.focus({preventScroll:true});
     q("#change-email").onclick = () => requestRecovery(previous);
     function cooldown() {
       const until = Date.now() + 60000;
@@ -1781,8 +1856,9 @@ function requestRecovery(previous = "", sent = false) {
     }
     cooldown();
     resend.onclick = async () => {
-      if (submit.disabled || resend.disabled) return;
-      code.readOnly = resend.disabled = submit.disabled = true;
+      if (busy || resend.disabled) return;
+      busy = code.readOnly = resend.disabled = true;
+      syncSubmit();
       alert.textContent = "";
       status.textContent = "Solicitando otro código…";
       try {
@@ -1794,15 +1870,20 @@ function requestRecovery(previous = "", sent = false) {
       } catch (err) {
         status.textContent = "";
         alert.textContent = userMessage(err);
-      } finally { code.readOnly = submit.disabled = false; cooldown(); }
+      } finally {
+        busy = code.readOnly = false;
+        syncSubmit();
+        cooldown();
+      }
     };
   }
   form.onsubmit = async e => {
     e.preventDefault();
-    if (submit.disabled || !validate()) return;
+    if (busy || !validate()) return;
     const email = sent ? previous : form.elements.email.value;
     const input = sent ? form.elements.codigo : form.elements.email;
-    input.readOnly = submit.disabled = true;
+    busy = input.readOnly = true;
+    syncSubmit();
     if (sent) form.querySelector("[role=status]").textContent = "";
     alert.textContent = "";
     submit.textContent = sent ? "Verificando…" : "Enviando…";
@@ -1825,8 +1906,9 @@ function requestRecovery(previous = "", sent = false) {
         input.select();
       }
     } finally {
-      input.readOnly = submit.disabled = false;
+      busy = input.readOnly = false;
       submit.textContent = sent ? "Verificar código" : "Enviar código";
+      syncSubmit();
     }
   };
 }
@@ -1881,17 +1963,24 @@ function recovery(token, invite, first = null, permiso = null) {
         form.reset();
         if (form.elements.nombre) form.elements.nombre.value = name;
         if (permiso) {
-          const retry = document.createElement("button");
-          retry.type = "button";
-          retry.className = "return-login";
-          retry.textContent = "Solicitar otro código";
-          retry.onclick = () => requestRecovery();
-          form.querySelectorAll("input").forEach(input => { input.disabled = true; });
-          submit.hidden = true;
-          alert.append(" ",retry);
-          return;
+          if (result.codigo === "same_password" && /^[A-Za-z0-9_-]{43,7000}$/.test(result.permiso || "")) {
+            permiso = result.permiso;
+            q("#pass").focus();
+            return;
+          }
+          if (result.requiereCodigo) {
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "return-login";
+            retry.textContent = "Solicitar otro código";
+            retry.onclick = () => requestRecovery();
+            form.querySelectorAll("input").forEach(input => { input.disabled = true; });
+            submit.hidden = true;
+            alert.append(" ",retry);
+            return;
+          }
+          q("#pass").focus();
         }
-
         return;
       }
       first = permiso = null;

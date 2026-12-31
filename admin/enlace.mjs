@@ -7,13 +7,13 @@ function stop(message) {
 }
 
 async function run() {
-  const [site, mail, type] = process.argv.slice(2);
+  const [site, mail, type = "invite"] = process.argv.slice(2);
   const url = process.env.SUPABASE_URL?.trim();
   if (url !== "https://xeziebahqbdofcuhnmrf.supabase.co" ||
-      site !== "https://prestagest.netlify.app")
+      site !== "https://prestamosmoralba.netlify.app")
     return stop("El sitio o el proyecto de Supabase no coincide con Cartera.");
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) || !["invite","recovery"].includes(type))
-    return stop("Revisa el correo y el tipo de enlace.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) || type !== "invite")
+    return stop("Revisa el correo y usa solo enlaces de invitación. La recuperación se solicita con código desde /#recuperar.");
 
   const key = readFileSync(0, "utf8").trim();
   if (!key) return stop("La entrada llegó vacía. Pega la clave con Ctrl+V.");
@@ -39,8 +39,7 @@ async function run() {
   const hash = data?.properties?.hashed_token;
   if (!hash || data.user?.email?.toLowerCase() !== mail.toLowerCase())
     return stop("Supabase respondió sin un enlace verificable. Comprueba la cuenta antes de reintentar.");
-  const route = type === "invite" ? "invitacion" : "restablecer";
-  console.log(site + "/#" + route + "=" + encodeURIComponent(hash));
+  console.log(site + "/#invitacion=" + encodeURIComponent(hash));
 }
 try { await run(); } catch {
   stop("No se pudo completar la solicitud. Revisa la conexión y la versión de Node.js.");

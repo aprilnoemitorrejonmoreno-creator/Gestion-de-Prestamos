@@ -14,7 +14,8 @@ export function erroresCliente({nombre, documento, telefono = "", correo = ""}) 
   if (typeof documento !== "string" || !ochoDigitos.test(documento.trim())) errores.documento = documentoError;
   if (typeof telefono !== "string" || (telefono.trim() !== "" && !ochoDigitos.test(telefono.trim())))
     errores.telefono = telefonoError;
-  if (correo !== "" && !correoValido(correo)) errores.correo = errorCorreo;
+  if (correo !== null && typeof correo !== "string") errores.correo = errorCorreo;
+  else if (correo !== null && correo.trim() !== "" && !correoValido(correo)) errores.correo = errorCorreo;
   return errores;
 }
 

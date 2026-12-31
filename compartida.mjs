@@ -7,10 +7,11 @@ import { dueDate, addDays } from "./public/calendario.mjs";
 const secret = process.env.SESSION_KEY
   ? Buffer.from(process.env.SESSION_KEY, "hex")
   : (process.env.VERCEL || process.env.NETLIFY) ? null : randomBytes(32);
-function seal({access_token, refresh_token, expires_at}, recovery = false) {
+function seal({access_token, refresh_token, expires_at}, recovery = false, deadline = null) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", secret, iv);
-  const until = Math.min(expires_at * 1000, Date.now() + (recovery ? 300000 : 3600000));
+  const exp = expires_at ? expires_at * 1000 : Infinity;
+  const until = Math.min(exp, Date.now() + (recovery ? 300000 : 3600000), deadline ?? Infinity);
   const body = cipher.update(JSON.stringify({access_token, refresh_token, until, recovery}));
   return Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()]).toString("base64url");
 }
@@ -24,8 +25,8 @@ function unseal(value, recovery = false) {
     return Boolean(payload.recovery) === recovery && payload.until > Date.now() ? payload : null;
   } catch { return null; }
 }
-function fail(status, message) {
-  throw Object.assign(new Error(message), { status });
+function fail(status, message, data) {
+  throw Object.assign(new Error(message), { status, ...(data ? { data } : {}) });
 }
 export function expand(snapshot) {
   const { pagos, ...out } = snapshot;
@@ -100,6 +101,7 @@ async function recoveryPermission(client, permiso, consumir) {
   return data === true;
 }
 const invalidCode = "El código es incorrecto o ha vencido. Usa el último código recibido o pulsa Reenviar código.";
+const samePasswordMessage = "La nueva contraseña no puede ser igual a tu contraseña actual. Ingresa una contraseña diferente.";
 async function recoverAccount(client, body) {
   if (body.accion === "guardar") {
     if (typeof body.password !== "string" || Array.from(body.password).length < 8)
@@ -107,15 +109,30 @@ async function recoverAccount(client, body) {
     if (/\s/.test(body.password)) fail(400, "La contraseña no admite espacios.");
     const grant = unseal(body.permiso,true);
     const expired = "La verificación ha vencido. Solicita un código nuevo.";
-    if (!grant) fail(400, expired);
-    const {error} = await client.auth.setSession(grant);
-    if (error || !await recoveryPermission(client,body.permiso,true)) fail(400, expired);
+    if (!grant) fail(400, expired, { requiereCodigo: true });
+    const {data:sessionData, error} = await client.auth.setSession(grant);
+    if (error || !await recoveryPermission(client,body.permiso,true)) fail(400, expired, { requiereCodigo: true });
+    const activeSession = sessionData?.session ?? grant;
+    let keepSession = false;
     try {
       const result = await client.auth.updateUser({password:body.password});
-      if (result.error) fail(400, "No se pudo guardar la contraseña. Solicita otro código y elige una contraseña diferente.");
+      if (result.error) {
+        const isSamePassword =
+          result.error.code === "same_password" ||
+          /different from the old password/i.test(result.error.message || "");
+        if (isSamePassword) {
+          if (grant.until <= Date.now()) fail(400, expired, { requiereCodigo: true });
+          const nextPermiso = seal(activeSession, true, grant.until);
+          if (!await recoveryPermission(client, nextPermiso, false))
+            fail(400, expired, { requiereCodigo: true });
+          keepSession = true;
+          fail(409, samePasswordMessage, { codigo: "same_password", permiso: nextPermiso });
+        }
+        fail(400, "No se pudo guardar la contraseña. Solicita otro código y elige una contraseña diferente.", { requiereCodigo: true });
+      }
       return {ok:true};
     } finally {
-      await client.auth.signOut({scope:"local"});
+      if (!keepSession) await client.auth.signOut({scope:"local"});
     }
   }
   if (!correoValido(body.email)) fail(400, errorCorreo);
@@ -127,7 +144,7 @@ async function recoverAccount(client, body) {
       fail(503, "No se pudo enviar el código. Inténtalo más tarde.");
     return {ok:true};
   }
-  if (body.accion !== "verificar" || typeof body.codigo !== "string" || !/^\d{6}$/.test(body.codigo))
+  if (body.accion !== "verificar" || typeof body.codigo !== "string" || !/^[0-9]{6}$/.test(body.codigo))
     fail(400, "Ingresa los seis dígitos del código.");
   const {data,error} = await client.auth.verifyOtp({email,token:body.codigo,type:"recovery"});
   if (error?.status === 429) fail(429, "Demasiados intentos. Vuelve a intentarlo más tarde.");
@@ -368,14 +385,31 @@ export async function shared(path, req, b, cents) {
   }
   if (error?.code === "23505" && path === "/clientes")
     fail(409, "Ya existe un cliente con esta cédula de identidad.");
+  if (error?.code === "42501")
+    fail(403, path === "/clientes"
+      ? "No tienes permiso para registrar clientes con esta cuenta."
+      : "No tienes permiso para realizar esta operación.");
+  if (error?.code === "PGRST301" || error?.code === "PGRST303")
+    fail(401, "Tu sesión expiró. Inicia sesión nuevamente.");
+  if (error?.code === "23514" && path === "/clientes") {
+    const msg = String(error.message || "");
+    if (msg.includes("correo")) fail(400, errorCorreo);
+    if (msg.includes("documento")) fail(400, "La cédula de identidad debe tener exactamente 8 dígitos.");
+    if (msg.includes("telefono")) fail(400, "El teléfono debe tener exactamente 8 dígitos.");
+    if (msg.includes("nombre")) fail(400, "Revisa el nombre completo del cliente (máximo 120 caracteres).");
+  }
   if (error)
     fail(
-      400,
+      error.code === "23505" ? 409 : 400,
       error.code === "23505"
         ? path === "/pagos" ? "Pago coincidente. Actualiza la página y revisa el Kardex." : "Ya existe ese documento."
         : error.code === "P0001"
           ? error.message
-          : "No se guardó el cambio. Revisa los datos y permisos.",
+          : error.code === "22P02"
+            ? "Uno de los campos tiene un formato inválido. Revisa los datos."
+            : error.message
+              ? "No se guardó el cambio: " + error.message
+              : "No se guardó el cambio. Revisa los datos y permisos.",
     );
   try {
     return { ...(await snapshot(client)), guardado: data.id };

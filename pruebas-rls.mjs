@@ -38,6 +38,10 @@ await run(
 await run(
   "insert into public.cartera_clientes(nombre,documento) values('Prueba','TEST'); insert into public.cartera_prestamos(cliente,capital,tasa,inicio,primera,numero,plan) values(1,100000,525,'2024-01-01','2024-01-31',3,'monthly')",
 );
+await assert.rejects(
+  run("insert into public.cartera_clientes(nombre,documento) values('Duplicado','TEST')"),
+  /duplicate key/,
+);
 await run("set test.actor='2'");
 assert.equal((await state()).clientes.length, 1);
 assert.equal((await state()).ajustes.tasa_inicial, 0);

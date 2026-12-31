@@ -31,11 +31,131 @@ try {
         {status:400, message:"La contraseña no admite espacios."});
     }
   }
+  for (const codigo of ["", "12345", "1234567", "12345a", "abcdef", "12 456", " 123456", "123456 ", "12-456", "123.56", "١٢٣٤٥٦", 123456, null, undefined]) {
+    await assert.rejects(shared("/recuperar", {method:"POST", headers:{}},
+      {accion:"verificar", email:"ana@example.com", codigo}), {status:400, message:"Ingresa los seis dígitos del código."});
+  }
   assert.equal(solicitudes.length, 0);
+  await assert.rejects(shared("/recuperar", {method:"POST", headers:{}},
+    {accion:"verificar", email:"ana@example.com", codigo:"123456"}), {status:400});
+  assert.equal(solicitudes.length, 1);
+  assert.equal(solicitudes[0].token, "123456");
+  assert.equal(solicitudes[0].type, "recovery");
+  solicitudes.length = 0;
   await assert.rejects(login("  ana+1@sub.dominio.com  "), { status: 401, message: errorAcceso });
   assert.equal(solicitudes.length, 1);
   assert.equal(solicitudes[0].email, "ana+1@sub.dominio.com");
   console.log("OK: formato, espacios y rechazo de credenciales");
+
+  // Flujo de recuperación: contraseña igual a la actual sin pedir otro código y sin extender los 5 minutos.
+  const hashes = new Set();
+  const calls = [];
+  const fakeSession = {
+    access_token:
+      Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url") + "." +
+      Buffer.from(JSON.stringify({ sub: "user-1", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url") + ".sig",
+    refresh_token: "rt-1",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    expires_in: 3600,
+    token_type: "bearer",
+    user: { id: "user-1", email: "ana@example.com" },
+  };
+  let nextUpdateError = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ u, method: opts.method || "GET", body });
+    if (u.endsWith("/auth/v1/verify")) {
+      return Response.json(fakeSession);
+    }
+    if (u.endsWith("/auth/v1/user") && (opts.method === "GET" || !opts.method)) {
+      return Response.json(fakeSession.user);
+    }
+    if (u.endsWith("/auth/v1/user") && opts.method === "PUT") {
+      if (nextUpdateError) return Response.json(nextUpdateError, { status: 422 });
+      return Response.json(fakeSession.user);
+    }
+    if (u.includes("/auth/v1/logout")) {
+      return new Response(null, { status: 204 });
+    }
+    if (u.endsWith("/rest/v1/rpc/cartera_permiso_recuperacion")) {
+      if (body.consumir) {
+        const ok = hashes.delete(body.huella_in);
+        return Response.json(ok);
+      }
+      hashes.clear();
+      hashes.add(body.huella_in);
+      return Response.json(true);
+    }
+    return Response.json({ message: "Ruta inesperada: " + u }, { status: 500 });
+  };
+
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    const req = { method: "POST", headers: {} };
+    const { permiso: p1 } = await shared("/recuperar", req, { accion: "verificar", email: "ana@example.com", codigo: "123456" });
+    assert.ok(p1);
+
+    nextUpdateError = { error_code: "same_password", msg: "New password should be different from the old password." };
+    let err1;
+    await assert.rejects(
+      shared("/recuperar", req, { accion: "guardar", permiso: p1, password: "ActualPassword1" }),
+      e => { err1 = e; return true; },
+    );
+    assert.equal(err1.status, 409);
+    assert.equal(err1.message, "La nueva contraseña no puede ser igual a tu contraseña actual. Ingresa una contraseña diferente.");
+    assert.equal(err1.data.codigo, "same_password");
+    assert.ok(err1.data.permiso && err1.data.permiso !== p1);
+    assert.equal(calls.some(c => c.u.includes("/logout")), false, "no debe cerrar la sesión en same_password");
+
+    // El permiso anterior queda consumido.
+    await assert.rejects(
+      shared("/recuperar", req, { accion: "guardar", permiso: p1, password: "OtraPassword2" }),
+      e => e.status === 400 && e.data?.requiereCodigo === true,
+    );
+
+    // Avanza 4m59s: el nuevo permiso sigue válido y no extiende el plazo original.
+    now += 299000;
+    let err2;
+    await assert.rejects(
+      shared("/recuperar", req, { accion: "guardar", permiso: err1.data.permiso, password: "ActualPassword1" }),
+      e => { err2 = e; return true; },
+    );
+    assert.equal(err2.status, 409);
+    assert.equal(err2.data.codigo, "same_password");
+
+    // Avanza 2s más (5m01s desde verifyOtp): debe vencer y exigir nuevo código.
+    now += 2000;
+    await assert.rejects(
+      shared("/recuperar", req, { accion: "guardar", permiso: err2.data.permiso, password: "NuevaPassword2" }),
+      e => e.status === 400 && e.data?.requiereCodigo === true,
+    );
+
+    // Nuevo flujo completo dentro de los 5 minutos.
+    now = realNow();
+    calls.length = 0;
+    const { permiso: p3 } = await shared("/recuperar", req, { accion: "verificar", email: "ana@example.com", codigo: "654321" });
+    nextUpdateError = { error_code: "same_password", msg: "New password should be different from the old password." };
+    let err3;
+    await assert.rejects(
+      shared("/recuperar", req, { accion: "guardar", permiso: p3, password: "ActualPassword1" }),
+      e => { err3 = e; return true; },
+    );
+    assert.equal(err3.status, 409);
+    nextUpdateError = null;
+    const ok = await shared("/recuperar", req, { accion: "guardar", permiso: err3.data.permiso, password: "NuevaPassword2" });
+    assert.deepEqual(ok, { ok: true });
+    assert.equal(calls.some(c => c.u.includes("/logout")), true, "debe cerrar la sesión al guardar");
+    await assert.rejects(
+      shared("/recuperar", req, { accion: "guardar", permiso: err3.data.permiso, password: "OtraPassword3" }),
+      e => e.status === 400 && e.data?.requiereCodigo === true,
+    );
+  } finally {
+    Date.now = realNow;
+  }
+  console.log("OK: recuperación conserva intento ante misma contraseña y respeta 5 minutos");
 } finally {
   globalThis.fetch = original;
 }

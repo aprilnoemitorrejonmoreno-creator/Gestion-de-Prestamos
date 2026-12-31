@@ -44,6 +44,7 @@ export default async function handler(req,res) {
   } catch (e) {
     return res.writeHead(e.status || 400).end(
       JSON.stringify({
+        ...(e.data || {}),
         error:
           !e.status ? "Revisa los datos y la conexión." : e.message,
       }),

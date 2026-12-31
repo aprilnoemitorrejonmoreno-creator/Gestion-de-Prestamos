@@ -6,6 +6,9 @@ assert.deepEqual(erroresCliente(cliente), {});
 assert.deepEqual(erroresCliente({...cliente, documento:"64546566", telefono:"63478563"}), {});
 assert.deepEqual(erroresCliente({...cliente, documento:"  00123456 ", telefono:" 01234567  "}), {});
 assert.deepEqual(erroresCliente({...cliente, telefono:"   "}), {});
+assert.deepEqual(erroresCliente({...cliente, correo:null}), {});
+assert.deepEqual(erroresCliente({...cliente, correo:undefined}), {});
+assert.deepEqual(erroresCliente({...cliente, correo:"   "}), {});
 assert.deepEqual(erroresCliente({...cliente, nombre:"Muñoz".normalize("NFD"), telefono:"01234567", correo:"ana+1@dominio.com"}), {});
 assert.deepEqual(erroresCliente({...cliente, telefono:"", correo:""}), {});
 for (const [field, values] of Object.entries({
