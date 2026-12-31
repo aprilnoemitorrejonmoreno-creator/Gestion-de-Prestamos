@@ -40,21 +40,24 @@ createServer(async (req, res) => {
   }
   if (
     req.method === "GET" &&
-    ["/", "/favicon.svg", "/cartera-social.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs"].includes(path)
+    ["/", "/favicon.svg", "/manifest.webmanifest", "/fonts/plus-jakarta-sans.woff2", "/cartera-social.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs", "/excel.mjs"].includes(path)
   ) {
     res.setHeader(
       "Content-Type",
       {
         "/": "text/html",
         "/favicon.svg": "image/svg+xml",
+        "/manifest.webmanifest": "application/manifest+json",
+        "/fonts/plus-jakarta-sans.woff2": "font/woff2",
         "/cartera-social.png": "image/png",
         "/tema.js": "text/javascript",
         "/app.js": "text/javascript",
         "/cliente.mjs": "text/javascript",
         "/correo.mjs": "text/javascript",
+        "/excel.mjs": "text/javascript",
         "/calendario.mjs": "text/javascript",
         "/style.css": "text/css",
-      }[path] + (path.endsWith(".png") ? "" : "; charset=utf-8"),
+      }[path] + (path.endsWith(".png") || path.endsWith(".woff2") ? "" : "; charset=utf-8"),
     );
     const body = readFileSync(
       "public" + (path === "/" ? "/index.html" : path),

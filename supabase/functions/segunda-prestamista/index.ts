@@ -25,9 +25,17 @@ Deno.serve(async (request) => {
     if (!["estado", "invitar", "cancelar"].includes(accion))
       return fail("Acción no válida.");
     const email = typeof correo === "string" ? correo.trim().toLowerCase() : "";
-    if (accion === "invitar" && (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ||
-        email.length > 254 || email === user.email?.toLowerCase()))
-      return fail("Escribe el correo de la otra prestamista.");
+    if (accion === "invitar") {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 254)
+        return fail("Ingresa un correo electrónico válido de otra persona.");
+      const dom = email.split("@")[1] || "";
+      if (/\.(con|comm|cmo|ocm|cpm|vom|xom|cim)$/i.test(dom) ||
+          /^(gmail|hotmail|outlook|yahoo|icloud|live)\.(om|cm|c)$/i.test(dom) ||
+          /^gmail\.(co|cl|bo|es|net|com\.com)$/i.test(dom))
+        return fail("Revisa el dominio del correo electrónico.");
+      if (email === user.email?.toLowerCase())
+        return fail("Este correo ya está en uso por tu propia cuenta. Ingresa el correo de otra persona.", 409);
+    }
     const { data, error: dbError } = await admin.rpc("cartera_invitaciones", {
       actor_id: user.id, accion: accion === "invitar" ? "reservar" : accion,
       version_in: Number.isInteger(version) ? version : null, correo_in: email,
@@ -35,7 +43,7 @@ Deno.serve(async (request) => {
     if (dbError) {
       if (dbError.message === "Sin permiso") return fail("Solo la primera prestamista puede gestionar invitaciones.", 403);
       if (dbError.message === "Espera un minuto") return fail("Espera un minuto antes de generar otra clave.",429);
-      if (dbError.message === "Correo no disponible") return fail("Ese correo no está disponible para una nueva invitación.");
+      if (dbError.message === "Correo no disponible") return fail("Este correo ya está en uso o tiene una invitación activa. Ingresa un correo diferente.", 409);
       return fail("Actualiza el estado antes de continuar.",409);
     }
     if (accion !== "invitar") {

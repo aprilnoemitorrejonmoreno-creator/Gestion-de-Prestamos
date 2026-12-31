@@ -115,7 +115,10 @@ function myProfile() {
     <section class="panel"><h2>${icon("shield")}Seguridad y acceso</h2>
       <dl>${desde ? `<div><dt>Cuenta creada</dt><dd>${stamp(desde,false)}</dd></div>` : ""}
       ${ingreso ? `<div><dt>Último ingreso · Bolivia</dt><dd>${stamp(ingreso)}</dd></div>` : ""}</dl>
-      <button type="button" class="profile-password">Cambiar contraseña</button>
+      <div class="actions profile-actions">
+        <button type="button" class="profile-password">Cambiar contraseña</button>
+        <button type="button" class="profile-email">Cambiar correo</button>
+      </div>
     </section>
     <section class="panel profile-log"><div class="row"><h2>${icon("auditoria")}Mi actividad reciente</h2>${btn("auditoria","Ver auditoría")}</div>
       ${recent.length ? recent.map(x => `<div class="profile-event">
@@ -142,12 +145,13 @@ function myProfile() {
     finally { button.disabled = false; }
   };
   profile.querySelector(".profile-password").onclick = changePassword;
+  profile.querySelector(".profile-email").onclick = () => changeEmail();
 }
 
 function updateIdentity() {
   const name = data.nombre || "Mi cuenta";
-  q(".identity b").textContent = name;
-  q(".identity span").textContent = name[0].toUpperCase();
+  document.querySelectorAll(".identity b").forEach(el => el.textContent = name);
+  document.querySelectorAll(".identity span").forEach(el => el.textContent = name[0].toUpperCase());
 }
 
 async function postAccount(path, fields) {
@@ -203,28 +207,145 @@ function preventSpaces(field, container) {
   field.form.addEventListener("reset", () => { clearPasteError(); notice.textContent = ""; });
 }
 
-function validateEmailField(field, container) {
+let emailErrorSeq = 0;
+function validateEmailField(field, container, { bloquearTypo = false, verificarDominio = false, opcional = false } = {}) {
   preventSpaces(field, container);
-  const hint = document.createElement("div");
-  hint.id = "email-error";
+  const existingHint = container.querySelector('small[role="alert"]');
+  const hint = existingHint || document.createElement("div");
+  hint.classList.add("email-error");
+  if (!hint.id) hint.id = `email-error-${++emailErrorSeq}`;
   hint.setAttribute("role", "alert");
-  container.append(hint);
+  const fix = document.createElement("button");
+  fix.type = "button";
+  fix.className = "email-suggestion";
+  fix.hidden = true;
+  const domainCache = new Map();
+  let checkTimer = null;
+  let checkSeq = 0;
+  fix.onclick = () => {
+    const sug = sugerirCorreo(field.value);
+    if (sug) field.value = sug;
+    validate();
+    field.focus();
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  if (existingHint) container.append(fix);
+  else container.append(hint, fix);
   field.setAttribute("aria-describedby", hint.id);
   field.form.noValidate = true;
+  function updateSuggestion(trimmed, show) {
+    const sug = show ? sugerirCorreo(trimmed) : null;
+    fix.hidden = !sug;
+    if (sug) fix.textContent = `Usar ${sug}`;
+  }
+  function domainOf(val) {
+    const idx = val.lastIndexOf("@");
+    return idx > -1 ? val.slice(idx + 1).toLowerCase() : "";
+  }
+  function scheduleDomainCheck(val) {
+    if (!verificarDominio || !data) return;
+    clearTimeout(checkTimer);
+    const dom = domainOf(val);
+    if (!dom || !correoValido(val) || sugerirCorreo(val)) return;
+    const cached = domainCache.get(dom);
+    if (cached) {
+      if (!cached.valido) {
+        field.setAttribute("aria-invalid", "true");
+        hint.textContent = cached.error;
+        fix.hidden = true;
+      }
+      return;
+    }
+    const seq = ++checkSeq;
+    checkTimer = setTimeout(async () => {
+      try {
+        const res = await api("/verificar-correo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ correo: val }),
+        });
+        if (!res.ok) return;
+        const result = await res.json();
+        domainCache.set(dom, result);
+        if (seq !== checkSeq || domainOf(field.value.trim()) !== dom) return;
+        if (!result.valido) {
+          field.setAttribute("aria-invalid", "true");
+          hint.textContent = result.error || errorCorreo;
+          updateSuggestion(field.value.trim(), Boolean(result.sugerencia));
+        } else if (hint.textContent && !sugerirCorreo(field.value.trim())) {
+          field.setAttribute("aria-invalid", "false");
+          hint.textContent = "";
+          fix.hidden = true;
+        }
+      } catch { /* Si no hay red, el backend validará al enviar. */ }
+    }, 350);
+  }
   function validate() {
     const trimmed = field.value.trim();
     if (trimmed !== field.value) field.value = trimmed;
-    const valid = !field.dataset.blockedPaste && correoValido(trimmed) && !field.validity.typeMismatch;
-    field.setAttribute("aria-invalid", String(!valid));
-    hint.textContent = valid ? "" : errorCorreo;
-    return valid;
-  }
-  field.addEventListener("blur", validate);
-  field.addEventListener("input", () => {
-    if (hint.textContent && correoValido(field.value) && !field.validity.typeMismatch) {
+    if (opcional && !trimmed && !field.dataset.blockedPaste) {
+      clearTimeout(checkTimer);
       field.setAttribute("aria-invalid", "false");
       hint.textContent = "";
+      fix.hidden = true;
+      return true;
     }
+    const sug = sugerirCorreo(trimmed);
+    const formatOk = !field.dataset.blockedPaste && correoValido(trimmed) && !field.validity.typeMismatch;
+    if (sug && (bloquearTypo || !formatOk)) {
+      field.setAttribute("aria-invalid", "true");
+      hint.textContent = errorCorreoDominio(sug);
+      updateSuggestion(trimmed, true);
+      return false;
+    }
+    if (formatOk && verificarDominio) {
+      const cached = domainCache.get(domainOf(trimmed));
+      if (cached && !cached.valido) {
+        field.setAttribute("aria-invalid", "true");
+        hint.textContent = cached.error || errorCorreo;
+        fix.hidden = true;
+        return false;
+      }
+    }
+    const valid = formatOk;
+    field.setAttribute("aria-invalid", String(!valid));
+    hint.textContent = valid ? "" : errorCorreo;
+    updateSuggestion(trimmed, !valid);
+    return valid;
+  }
+  field.addEventListener("blur", () => {
+    validate();
+    scheduleDomainCheck(field.value.trim());
+  });
+  field.addEventListener("input", () => {
+    const val = field.value.trim();
+    if (opcional && !val && !field.dataset.blockedPaste) {
+      clearTimeout(checkTimer);
+      field.setAttribute("aria-invalid", "false");
+      hint.textContent = "";
+      fix.hidden = true;
+      return;
+    }
+    const sug = sugerirCorreo(val);
+    const domainReady = /@[^@\s]+\.[a-z]{2,}$/i.test(val);
+    if (sug && (bloquearTypo || hint.textContent) && (domainReady || hint.textContent)) {
+      clearTimeout(checkTimer);
+      field.setAttribute("aria-invalid", "true");
+      hint.textContent = errorCorreoDominio(sug);
+      updateSuggestion(val, true);
+    } else if (hint.textContent && correoValido(val) && !field.validity.typeMismatch && (!bloquearTypo || !sug)) {
+      const cached = verificarDominio ? domainCache.get(domainOf(val)) : null;
+      if (cached && !cached.valido) {
+        hint.textContent = cached.error || errorCorreo;
+        fix.hidden = true;
+      } else {
+        field.setAttribute("aria-invalid", "false");
+        hint.textContent = "";
+        fix.hidden = true;
+      }
+    }
+    if (domainReady && !sug) scheduleDomainCheck(val);
+    else clearTimeout(checkTimer);
   });
   return () => {
     if (validate()) return true;
@@ -241,17 +362,36 @@ function invitationPanel() {
     <form><label class="wide">Correo de la persona invitada
     <input type="email" name="correo" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="Correo electrónico"></label>
     <button class="primary">Generar contraseña temporal</button></form>
-    <p role="status" aria-live="polite"></p>
+    <div class="invite-status" role="status" aria-live="polite"></div>
     </section>
     <section class="panel prefs">
-      <h2>${icon("clientes")}Accesos a la cartera</h2>
+      <div class="row heading"><h2>${icon("clientes")}Accesos a la cartera</h2><button type="button" class="link" data-action="estado">Actualizar</button></div>
       <div class="people"></div>
-      <button type="button" data-action="estado">Actualizar lista</button>
     </section>`;
   main.append(panel);
   const form = panel.querySelector("form");
-  const status = panel.querySelector("[role=status]");
+  const status = panel.querySelector(".invite-status");
   const people = panel.querySelector(".people");
+  const email = form.elements.correo;
+  const statusIcons = {
+    error: "M12 8v4m0 4h.01M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20",
+    success: "M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3",
+    info: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 6v6l4 2",
+  };
+  function setStatus(tone, text, title = "") {
+    if (!text) {
+      status.innerHTML = "";
+      delete status.dataset.tone;
+      status.setAttribute("role", "status");
+      return;
+    }
+    status.dataset.tone = tone;
+    status.setAttribute("role", tone === "error" ? "alert" : "status");
+    const svg = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${statusIcons[tone] || statusIcons.info}"/></svg>`;
+    status.innerHTML = `${svg}<div>${title ? `<strong>${esc(title)}</strong>` : ""}<span>${esc(text)}</span></div>`;
+  }
+  let knownActivas = [];
+  let knownPendientes = [];
   // Solo la respuesta de generación incluye la clave. No persistirla.
   function attachCredential(row, password) {
     const box = document.createElement("div");
@@ -291,26 +431,82 @@ function invitationPanel() {
   let busy = false;
   async function request(accion, correo, version, usuario) {
     if (busy) return;
-    if (accion === "eliminar_cuenta" && !confirm("¿Eliminar definitivamente la cuenta de " + correo + "? No podrá volver a iniciar sesión con esta cuenta. Se conservará el historial de sus operaciones. Esta acción no se puede deshacer.")) return;
-    if (accion === "bloquear" && !confirm("¿Bloquear a " + correo + "? Perderá el acceso a la cartera. Su historial se conservará.")) return;
-    if (accion === "reactivar" && !confirm("¿Reactivar a " + correo + "? Podrá volver a consultar y modificar la cartera.")) return;
-    if (accion === "invitar" && !confirm("¿Generar una contraseña temporal para " + correo + "? Al crear su contraseña tendrá acceso a toda la cartera.")) return;
-    if (accion === "cancelar" && !confirm("¿Cancelar el acceso pendiente de " + correo + "?")) return;
+    if (accion === "invitar" && version == null) {
+      const normalized = String(correo || "").trim().toLowerCase();
+      const ownEmail = String(data.cuenta?.correo || "").trim().toLowerCase();
+      if (ownEmail && normalized === ownEmail) {
+        email.setAttribute("aria-invalid", "true");
+        setStatus("error", "Es el correo de tu propia cuenta. Ingresa el correo de otra persona para generar una invitación.", "Este correo ya está en uso");
+        email.focus();
+        return;
+      }
+      if (knownActivas.some(x => String(x.correo || "").trim().toLowerCase() === normalized)) {
+        email.setAttribute("aria-invalid", "true");
+        setStatus("error", "Ya existe una cuenta registrada con ese correo en la cartera. Ingresa un correo diferente.", "Este correo ya está en uso");
+        email.focus();
+        return;
+      }
+      if (knownPendientes.some(x => String(x.correo || "").trim().toLowerCase() === normalized)) {
+        email.setAttribute("aria-invalid", "true");
+        setStatus("error", "Ya hay una invitación pendiente para este correo. Usa «Nueva contraseña temporal» en Accesos a la cartera.", "Este correo ya tiene una invitación");
+        email.focus();
+        return;
+      }
+    }
+    const prompts = {
+      eliminar_cuenta: {
+        title: "¿Eliminar cuenta definitivamente?",
+        message: `La cuenta de ${correo} ya no podrá iniciar sesión. Se conservará el historial de sus operaciones. Esta acción no se puede deshacer.`,
+        acceptLabel: "Eliminar cuenta",
+        danger: true,
+        iconKey: "shield",
+      },
+      bloquear: {
+        title: "¿Bloquear acceso?",
+        message: `${correo} perderá el acceso a la cartera. Su historial se conservará.`,
+        acceptLabel: "Bloquear",
+        danger: true,
+        iconKey: "shield",
+      },
+      reactivar: {
+        title: "¿Reactivar acceso?",
+        message: `${correo} podrá volver a consultar y modificar la cartera.`,
+        acceptLabel: "Reactivar",
+        iconKey: "clientes",
+      },
+      invitar: {
+        title: "¿Generar contraseña temporal?",
+        message: `Se creará una clave de un solo uso para ${correo}. Al crear su contraseña tendrá acceso a toda la cartera.`,
+        acceptLabel: "Generar clave",
+        iconKey: "invitaciones",
+      },
+      cancelar: {
+        title: "¿Cancelar invitación pendiente?",
+        message: `Se eliminará el acceso pendiente de ${correo}.`,
+        acceptLabel: "Cancelar invitación",
+        danger: true,
+        iconKey: "invitaciones",
+      },
+    };
+    if (prompts[accion] && !await askConfirm(prompts[accion])) return;
+    if (busy) return;
     busy = true;
     panel.inert = true;
-    status.textContent = accion === "invitar" ? "Generando contraseña…" : "Consultando…";
+    setStatus("info", accion === "invitar" ? "Generando contraseña temporal…" : "Actualizando accesos…");
     try {
       const result = await postAccount("/invitaciones", {accion, correo, version, usuario});
+      knownActivas = result.activas || [];
+      knownPendientes = result.pendientes || [];
       const previous = new Map([...people.querySelectorAll(".invite-key")].map(box =>
         [box.parentElement.querySelector("[data-version]").dataset.version, box]));
       people.innerHTML = result.pendientes.map(x => `<article>
-        <div><b>${esc(x.correo)}</b><small>${x.enviada ? "Pendiente de activación" : "Pendiente"}</small></div>
+        <div><b>${esc(x.correo)}</b><span class="badge Pagado"><i class="dot"></i>${x.enviada ? "Pendiente de activación" : "Pendiente"}</span></div>
         <div class="actions"><button data-action="invitar" data-version="${x.version}">Nueva contraseña temporal</button>
         <button data-action="cancelar" data-version="${x.version}">Cancelar</button></div></article>`).join("") +
         result.activas.map((x,i) => `<article>
           <div><b>${esc(x.nombre || x.correo)}</b>${x.nombre ? "<small>" + esc(x.correo) + "</small>" : ""}</div>
           <div class="actions account-controls">
-            <strong>${x.bloqueada ? "Bloqueada" : "Activa"}</strong>
+            <span class="badge ${x.bloqueada ? "Atrasado" : "Activo"}"><i class="dot"></i>${x.bloqueada ? "Bloqueada" : "Activa"}</span>
             ${x.usuario ? `<button type="button" data-account="${i}">${x.bloqueada ? "Reactivar" : "Bloquear"}</button>
               <button type="button" class="remove-access" data-account="${i}" data-remove>Eliminar cuenta</button>` : ""}
           </div></article>`).join("");
@@ -340,19 +536,37 @@ function invitationPanel() {
       };
       if (accion === "invitar") {
         form.reset();
+        email.setAttribute("aria-invalid", "false");
         if (!result.temporal) throw Error("No se recibió la contraseña temporal.");
         delete result.temporal;
       }
-      status.textContent = accion === "invitar" ? "Copia la contraseña temporal antes de salir de Invitaciones." :
-        accion === "cancelar" ? "Invitación cancelada." :
-        accion === "eliminar_cuenta" ? "Cuenta eliminada. Se conservó el historial." :
-        accion === "bloquear" ? "Acceso bloqueado." :
-        accion === "reactivar" ? "Acceso reactivado." : "";
-    } catch (err) { status.textContent = userMessage(err); }
+      const done = accion === "invitar" ? ["Copia la contraseña temporal antes de salir de Invitaciones.", "Contraseña generada"] :
+        accion === "cancelar" ? ["Invitación cancelada.", "Listo"] :
+        accion === "eliminar_cuenta" ? ["Cuenta eliminada. Se conservó el historial de sus operaciones.", "Cuenta eliminada"] :
+        accion === "bloquear" ? ["Acceso bloqueado.", "Acceso actualizado"] :
+        accion === "reactivar" ? ["Acceso reactivado.", "Acceso actualizado"] : null;
+      if (done) setStatus("success", done[0], done[1]);
+      else setStatus("", "");
+    } catch (err) {
+      const msg = userMessage(err);
+      const emailConflict = /correo ya está en uso|no está disponible|invitación activa|otra prestamista|quisiste decir|no existe o no puede recibir/i.test(msg);
+      if (emailConflict && accion === "invitar") {
+        email.setAttribute("aria-invalid", "true");
+        email.focus();
+      }
+      setStatus("error", msg, emailConflict ? "Correo no disponible" : "No se pudo completar");
+    }
     finally { busy = false; panel.inert = false; }
   }
-  const email = form.elements.correo;
-  const validate = validateEmailField(email, email.closest("label"));
+  const validate = validateEmailField(email, email.closest("label"), { bloquearTypo: true, verificarDominio: true });
+  email.addEventListener("input", () => {
+    if (status.dataset.tone === "error") {
+      setStatus("", "");
+      if (!email.closest("label").querySelector(".email-error")?.textContent) {
+        email.setAttribute("aria-invalid", "false");
+      }
+    }
+  });
   form.onsubmit = e => {
     e.preventDefault();
     if (validate()) request("invitar", email.value);
@@ -406,10 +620,17 @@ function totals(loans, overview = false) {
     key2,
     v2,
     highlight = false,
+    progress = null,
   ) => `<div class="portion"><small>${label}${overview ? icon(highlight ? "pagos" : label === "Capital prestado" ? "inicio" : "clock") : ""}</small><b>${money(value)}</b>
+ ${progress ? `<div class="kpi-progress" role="progressbar" aria-valuenow="${progress.paidPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progreso de cobro">
+   <div class="kpi-progress-track"><span style="width:${progress.paidPct}%"></span></div>
+   <div class="kpi-progress-labels"><span>Cobrado ${progress.paidPct}%</span><span>Pendiente ${progress.leftPct}%</span></div>
+ </div>` : ""}
  <div class="parts"><span>${key1}<strong>${money(v1)}</strong></span><span class="${highlight ? "earned" : ""}">${key2}<strong>${money(v2)}</strong></span></div></div>`;
+  const paidPct = total > 0 ? Math.min(100, Math.max(0, Math.round((paid / total) * 100))) : 0;
+  const progress = { paidPct, leftPct: 100 - paidPct };
   if (overview) return `<div class="summary">
-    ${column("Por cobrar", total-paid,"Capital pendiente",capital-recovered,"Intereses pendientes",total-capital-earned)}
+    ${column("Por cobrar", total-paid,"Capital pendiente",capital-recovered,"Intereses pendientes",total-capital-earned,false,progress)}
     ${column("Cobrado",paid,"Capital recuperado",recovered,"Intereses cobrados",earned,true)}
     ${column("Capital prestado",capital,"Intereses acordados",total-capital,"Total acordado",total)}
     <div class="breakdown">${methods[data.ajustes.metodo]} · Desglose estimado. Los intereses cobrados son ingresos antes de gastos.</div>
@@ -430,6 +651,22 @@ function paymentDate(x) {
     date(x.fecha) + (x.nota ? `<small class="note">${esc(x.nota)}</small>` : "")
   );
 }
+const waIcon = () => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-12.4 7.4L3 20l1.2-5.4A8.4 8.4 0 1 1 21 11.5Z"/><path d="M9.5 9.2c.2-.4.5-.5.8-.3l1 .6c.3.2.4.5.2.8l-.5.7c.5.9 1.3 1.7 2.2 2.2l.7-.5c.3-.2.6-.1.8.2l.6 1c.2.3.1.6-.3.8-1 .6-2.4.5-3.8-.5-1.3-.9-2.4-2-3.2-3.2-.8-1.1-.8-2.2-.5-2.8Z"/></svg>`;
+function phoneDigits(tel) {
+  const digits = String(tel || "").replace(/\D/g, "");
+  return digits.length === 8 ? digits : "";
+}
+function whatsappUrl(tel, text) {
+  const d = phoneDigits(tel);
+  return d ? `https://wa.me/591${d}?text=${encodeURIComponent(text)}` : "";
+}
+function contactActions(c, message) {
+  const wa = whatsappUrl(c?.telefono, message);
+  if (!wa) return "";
+  return `<div class="contact-actions">
+    <a class="btn-wa" href="${wa}" target="_blank" rel="noopener noreferrer">${waIcon()}<span>WhatsApp</span></a>
+  </div>`;
+}
 function profile(c) {
   const loans = data.prestamos.filter((p) => p.cliente === c.id);
   const payments = loans
@@ -437,19 +674,24 @@ function profile(c) {
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
   const active = loans.filter(p=>p.saldo);
   const settled = loans.filter(p=>!p.saldo);
+  const totalDue = sum(loans, "saldo");
+  const waMsg = totalDue > 0
+    ? `Hola ${c.nombre}, te saludamos de Préstamos Moralba. Tienes un saldo pendiente total de ${money(totalDue)}. ¿Cómo podemos coordinar tu próximo pago?`
+    : `Hola ${c.nombre}, te saludamos de Préstamos Moralba.`;
   const loanRow = p => `<article class="client-loan">
-    <div class="row"><b>Préstamo #${p.id} · ${date(p.inicio)}</b>${badge(p)}</div>
+    <div class="row"><b>Préstamo · ${date(p.inicio)}</b>${badge(p)}</div>
     <small>${plan(p)}${p.saldo ? " · Vence " + date(p.cuotas.find(x=>x.saldo).fecha) : ""}</small>
     <div class="client-metrics"><span>Total acordado<b>${money(agreed(p))}</b></span>
       <span>Pagado<b>${money(p.abonado)}</b></span><span>Saldo<b>${money(p.saldo)}</b></span></div>
     <div class="actions">${btn("ver","Ver detalle",p.id)}${p.saldo ? btn("pagar","Registrar pago",p.id,"primary") : ""}</div></article>`;
   modal(esc(c.nombre), `<div class="client-info">
-    <div>CI ${esc(c.documento)} · ${esc(c.telefono) || "Sin teléfono"}
+    <div>CI ${esc(c.documento)} · ${c.telefono ? "+591 " + esc(c.telefono) : "Sin teléfono"}
     ${c.correo ? `<small>${esc(c.correo)}</small>` : ""}</div>${btn("editar-cliente","Editar cliente",c.id,"link")}</div>
+    ${contactActions(c, waMsg)}
     <div class="client-metrics client-balance"><span>Saldo pendiente<b>${money(sum(loans,"saldo"))}</b></span>
     <span>Total pagado<b>${money(sum(loans,"abonado"))}</b></span><span>Préstamos activos<b>${active.length}</b></span></div>
     ${loans.length ? `<details class="client-breakdown"><summary>Desglose de capital e intereses</summary>${totals(loans)}</details>` : ""}
-    <div class="actions">${btn("crear","+ Nuevo préstamo",c.id,"primary")}${btn("libro","Kardex del cliente",c.id)}</div>
+    <div class="actions">${btn("crear","+ Nuevo préstamo",c.id,"primary")}${btn("libro","Kardex del cliente",c.id)}${btn("imprimir-cliente","Imprimir / PDF",c.id)}</div>
     <h3>Préstamos activos (${active.length})</h3>
     ${active.map(loanRow).join("") || "<p>Sin préstamos activos.</p>"}
     ${settled.length ? `<details class="client-breakdown"><summary>Préstamos pagados (${settled.length})</summary>${settled.map(loanRow).join("")}</details>` : ""}
@@ -459,7 +701,7 @@ function profile(c) {
          "Fecha|Préstamo|Pagado|Capital|Interés|Acciones",
          payments.map((x) => [
            paymentDate(x),
-           btn("ver", "#" + x.prestamo, x.prestamo),
+           btn("ver", date(data.prestamos.find(l => l.id === x.prestamo)?.inicio || x.fecha), x.prestamo, "link"),
            money(x.importe),
            money(x.principal),
            money(x.interest), paymentActions(x),
@@ -549,13 +791,66 @@ function shell(user, exit) {
  <button id="logout">${icon("salir")}Cerrar sesión</button></footer>`;
   q("header").insertAdjacentHTML(
     "afterend",
-    `<div id="shade" hidden></div><div class="toolbar"><button id="menu" aria-label="Menú" aria-expanded="false">${icon("menu")}</button><small id="fecha"></small>
- <button id="finder">${icon("buscar")}Buscar cliente<kbd>Ctrl K</kbd></button>
+    `<div id="shade" hidden></div><div class="toolbar"><button id="menu" aria-label="Menú" aria-expanded="false">${icon("menu")}</button><strong class="mobile-brand">${q("nav strong svg").outerHTML}Préstamos Moralba</strong><small id="fecha"></small><span id="net-status" class="net-badge" role="status" hidden>Sin conexión</span>
+ <button id="finder" aria-label="Buscar cliente">${icon("buscar")}<span>Buscar cliente</span><kbd>Ctrl K</kbd></button>
  ${themeButton()}</div>`,
   );
+  const netBadge = q("#net-status");
+  const syncNet = () => {
+    const offline = !navigator.onLine;
+    netBadge.hidden = !offline;
+    if (offline) showToast("Sin conexión a internet. Los cambios no se guardarán.", "warn", 5000);
+  };
+  window.addEventListener("online", syncNet);
+  window.addEventListener("offline", syncNet);
+  netBadge.hidden = navigator.onLine;
+  const moreSheet = document.createElement("dialog");
+  moreSheet.className = "more-sheet";
+  moreSheet.setAttribute("aria-label", "Más opciones");
+  const secondaryKeys = ["auditoria", "invitaciones", "ajustes", "perfil"];
+  const renderMore = () => {
+    const name = data?.nombre || user;
+    moreSheet.innerHTML = `<div class="row"><h2>Más opciones</h2>${btn("cerrar-mas", "Cerrar ×")}</div>
+      <div class="identity more-identity"><span>${esc(name[0].toUpperCase())}</span><div><b>${esc(name)}</b><small>Cartera compartida</small></div></div>
+      <div class="more-links">${secondaryKeys.filter(k => canOpen(k)).map(k =>
+        `<button type="button" data-a="${k}" class="${page === k ? "on" : ""}" aria-current="${page === k ? "page" : "false"}">${icon(k)}<span>${pages[k]}</span></button>`
+      ).join("")}</div>
+      <button type="button" class="more-logout">${icon("salir")}Cerrar sesión</button>`;
+    moreSheet.querySelector('[data-a="cerrar-mas"]').onclick = () => moreSheet.close();
+    moreSheet.querySelectorAll(".more-links button").forEach(b => {
+      b.onclick = () => {
+        moreSheet.close();
+        navigate(b.dataset.a);
+      };
+    });
+    moreSheet.querySelector(".more-logout").onclick = () => {
+      moreSheet.close();
+      exit();
+    };
+  };
+  moreSheet.onclick = (e) => {
+    if (e.target === moreSheet) moreSheet.close();
+  };
+  document.body.append(moreSheet);
+  const bottomNav = document.createElement("div");
+  bottomNav.className = "bottom-nav";
+  bottomNav.setAttribute("role", "navigation");
+  bottomNav.setAttribute("aria-label", "Navegación principal");
+  const primaryTabs = [["resumen", "Resumen"], ["clientes", "Clientes"], ["inicio", "Préstamos"], ["pagos", "Pagos"]];
+  bottomNav.innerHTML = primaryTabs.map(([k, label]) =>
+    `<button type="button" data-a="${k}">${icon(k)}<span>${label}</span></button>`
+  ).join("") + `<button type="button" id="more-tab" aria-haspopup="dialog">${icon("menu")}<span>Más</span></button>`;
+  document.body.append(bottomNav);
+  q("#more-tab").onclick = () => {
+    renderMore();
+    if (!moreSheet.open) moreSheet.showModal();
+  };
   q("#logout").onclick = exit;
   q("#menu").onclick = () => drawer(true);
   window.matchMedia("(max-width:1050px)").onchange = () => drawer(false);
+  window.matchMedia("(min-width:761px)").onchange = (e) => {
+    if (e.matches && moreSheet.open) moreSheet.close();
+  };
   drawer(false);
   q("#shade").onclick = () => drawer(false);
   q("#finder").onclick = () => {
@@ -563,7 +858,7 @@ function shell(user, exit) {
     q("[type=search]").focus();
   };
   document.onkeydown = (e) => {
-    if (q(".logout-confirm[open]")) return;
+    if (q(".logout-confirm[open]") || moreSheet.open) return;
     if (e.key === "Escape") drawer(false);
     if (!dlg.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -572,6 +867,8 @@ function shell(user, exit) {
   };
 }
 function drawer(open) {
+  const isPhone = matchMedia("(max-width:760px)").matches;
+  if (isPhone) open = false;
   const wasOpen = document.body.classList.contains("open");
   document.body.classList.toggle("open", open);
   q("#shade").hidden = !open;
@@ -581,7 +878,7 @@ function drawer(open) {
   main.inert = open;
   q(".toolbar").inert = open;
   if (open) q("nav .on")?.focus();
-  else if (mobile && wasOpen) q("#menu").focus({preventScroll:true});
+  else if (mobile && !isPhone && wasOpen) q("#menu").focus({preventScroll:true});
 }
 function navigate(key) {
   drawer(false);
@@ -616,12 +913,22 @@ function monthlyCollections(receipts) {
   }
   const peak = Math.max(1,...buckets.values());
   const total = [...buckets.values()].reduce((n,x)=>n+x,0);
+  const currentKey = data.hoy.slice(0,7);
   const labels = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
   return `<section class="panel collection-chart">
     <div class="heading row"><div><h2>Cobros por mes</h2><small>Últimos 6 meses</small></div><b>${money(total)}</b></div>
-    <ul>${[...buckets].map(([key,amount])=>`<li><time datetime="${key}">${labels[Number(key.slice(5))-1]} ${key.slice(0,4)}</time>
-      <svg aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none"><rect width="${100*amount/peak}" height="10"/></svg>
-      <strong>${money(amount)}</strong></li>`).join("")}</ul>
+    <div class="vchart" role="img" aria-label="Gráfico de cobros mensuales por los últimos 6 meses. Total ${esc(money(total))}.">
+      ${[...buckets].map(([key,amount])=>{
+        const mLabel = labels[Number(key.slice(5))-1];
+        const isCurrent = key === currentKey;
+        const pct = amount > 0 ? Math.max(8, Math.round((100 * amount) / peak)) : 3;
+        return `<button type="button" class="vbar-col${isCurrent ? " current" : ""}${amount === 0 ? " empty-bar" : ""}" data-month="${key}" aria-label="${mLabel} ${key.slice(0,4)}: ${esc(money(amount))}">
+          <span class="vbar-tip">${esc(money(amount))}</span>
+          <span class="vbar-track"><span class="vbar-fill" style="height:${pct}%"></span></span>
+          <time datetime="${key}">${mLabel}</time>
+        </button>`;
+      }).join("")}
+    </div>
     ${total ? "" : "<p>Sin pagos registrados en este período.</p>"}</section>`;
 }
 
@@ -651,11 +958,20 @@ function duePanel() {
   return `<div class="heading row"><h2>Vencimientos</h2>${btn("inicio","Ver préstamos "+icon("arrow"),"","link")}</div>
     <div class="due-tabs" role="group" aria-label="Estado de las cuotas">${Object.entries(groups).map(([name,rows])=>
       `<button type="button" aria-pressed="${name===dueGroup}" data-due="${name}">${name} <span>${rows.length}</span></button>`).join("")}</div>
-    <div class="due-list" aria-live="polite">${items.map(({p,x,i})=>
-      `<button class="movement" data-a="ver" data-id="${p.id}">
-        <span>${esc(client(p.cliente).nombre)}<small>#${p.id} · Cuota ${i+1} · ${!x.saldo?"Vencimiento":x.fecha<data.hoy?"Venció":"Vence"} ${x.fecha===data.hoy?"hoy":date(x.fecha)}</small></span>
-        <span><b>${money(x.saldo||x.importe)}</b>${installmentBadge(x)}</span></button>`
-    ).join("") || `<div class="compact-empty">${icon("clock")}${empty[dueGroup]}</div>`}</div>`;
+    <div class="due-list" aria-live="polite">${items.map(({p,x,i})=>{
+      const c = client(p.cliente);
+      const dueWord = !x.saldo ? "Vencimiento" : x.fecha < data.hoy ? "Venció" : "Vence";
+      const dueText = x.fecha === data.hoy ? "hoy" : date(x.fecha);
+      const msg = `Hola ${c.nombre}, te recordamos la cuota ${i + 1} de tu préstamo del ${date(p.inicio)} por ${money(x.saldo || x.importe)} (${dueWord.toLowerCase()} ${dueText}). — Préstamos Moralba`;
+      const wa = x.saldo ? whatsappUrl(c.telefono, msg) : "";
+      return `<div class="due-row">
+        <button class="movement" data-a="ver" data-id="${p.id}">
+          <span>${esc(c.nombre)}<small>Cuota ${i+1} · ${dueWord} ${dueText}</small></span>
+          <span><b>${money(x.saldo||x.importe)}</b>${installmentBadge(x)}</span>
+        </button>
+        ${wa ? `<a class="due-wa" href="${wa}" target="_blank" rel="noopener noreferrer" title="Recordatorio por WhatsApp" aria-label="Recordatorio por WhatsApp para ${esc(c.nombre)}">${waIcon()}</a>` : ""}
+      </div>`;
+    }).join("") || `<div class="compact-empty">${icon("clock")}${empty[dueGroup]}</div>`}</div>`;
 }
 
 function dashboard() {
@@ -684,8 +1000,14 @@ function dashboard() {
           : btn("nuevo", "Registrar cliente"),
       );
   const receipts = payments();
-  const latest = receipts.slice(0,5).map(x=>`<button class="movement" data-a="ver" data-id="${x.prestamo}"><span class="avatar">${icon("pagos")}</span><span>${esc(x.c.nombre)}<small>${date(x.fecha)} · #${x.prestamo}</small></span><b>${money(x.importe)}</b></button>`).join("");
-  return totals(ps,true) + `<div class="duo overview-panels">
+  const latest = receipts.slice(0,5).map(x=>`<button class="movement" data-a="ver" data-id="${x.prestamo}"><span class="avatar">${icon("pagos")}</span><span>${esc(x.c.nombre)}<small>${date(x.fecha)}</small></span><b>${money(x.importe)}</b></button>`).join("");
+  return totals(ps,true) +
+    `<div class="mobile-quick-actions" aria-label="Acciones rápidas">
+      ${btn("elegir", icon("pagos") + "<span>Cobrar</span>", "", "quick-primary")}
+      ${btn("crear", icon("inicio") + "<span>Préstamo</span>")}
+      ${btn("nuevo", icon("clientes") + "<span>Cliente</span>")}
+    </div>` +
+    `<div class="duo overview-panels">
     <section class="panel deadlines">${duePanel()}</section>${monthlyCollections(receipts)}
   </div><div class="overview-history">${panel("Préstamos recientes","inicio",recent)}
     ${panel("Últimos pagos","pagos",latest || '<div class="compact-empty">Aquí verás los últimos abonos registrados.</div>')}</div>`;
@@ -768,16 +1090,27 @@ function render() {
     b.classList.toggle("on", b.dataset.a === page);
     b.setAttribute("aria-current", b.dataset.a === page ? "page" : "false");
   });
+  document.querySelectorAll(".bottom-nav button[data-a]").forEach((b) => {
+    const active = b.dataset.a === page;
+    b.classList.toggle("on", active);
+    b.setAttribute("aria-current", active ? "page" : "false");
+  });
+  const moreTab = q("#more-tab");
+  if (moreTab) {
+    const inMore = ["auditoria", "invitaciones", "ajustes", "perfil"].includes(page);
+    moreTab.classList.toggle("on", inMore);
+    moreTab.setAttribute("aria-current", inMore ? "page" : "false");
+  }
   const actions = {
     resumen:
       btn("nuevo",icon("clientes")+" Agregar cliente") +
       btn("elegir",icon("pagos")+" Registrar pago") +
       btn("crear","+ Nuevo préstamo","","primary"),
-    inicio: btn("crear", "+ Nuevo préstamo", "", "primary"),
-    clientes: btn("nuevo", "+ Nuevo cliente", "", "primary"),
-    pagos: ps.some((p) => p.saldo)
+    inicio: (ps.length ? btn("exportar-csv", "Exportar Excel") : "") + btn("crear", "+ Nuevo préstamo", "", "primary"),
+    clientes: (data.clientes.length ? btn("exportar-csv", "Exportar Excel") : "") + btn("nuevo", "+ Nuevo cliente", "", "primary"),
+    pagos: (payments().length ? btn("exportar-csv", "Exportar Excel") : "") + (ps.some((p) => p.saldo)
       ? btn("elegir", "+ Registrar pago", "", "primary")
-      : "",
+      : ""),
   };
   const subtitles = {
     resumen: today,
@@ -793,6 +1126,16 @@ function render() {
   main.innerHTML = `<div class="row title"><div class="page-id"><span>${icon(page)}</span><div><h1>${pages[page]}</h1><p>${subtitles[page]}</p></div></div><div class="actions">${actions[page] || ""}</div></div>`;
   if (page === "resumen") {
     main.insertAdjacentHTML("beforeend", dashboard());
+    const chart = q(".vchart");
+    if (chart) {
+      chart.onclick = e => {
+        const col = e.target.closest(".vbar-col");
+        if (!col) return;
+        const wasActive = col.classList.contains("active");
+        chart.querySelectorAll(".vbar-col.active").forEach(el => el.classList.remove("active"));
+        if (!wasActive) col.classList.add("active");
+      };
+    }
     const deadlines = q(".deadlines");
     deadlines.onclick = event => {
       const tab = event.target.closest("[data-due]");
@@ -851,7 +1194,7 @@ function list() {
         .map((x) => [
           person(x.c),
           paymentDate(x),
-          btn("ver", "#" + x.prestamo, x.prestamo),
+          btn("ver", date(data.prestamos.find(l => l.id === x.prestamo)?.inicio || x.fecha), x.prestamo, "link"),
           money(x.principal),
           money(x.interest),
           money(x.importe), paymentActions(x),
@@ -873,7 +1216,7 @@ function list() {
         return [
           person(c) + (loans.length ? `<span class="client-status">${badge(loans.find(p=>p.vencido) || loans.find(p=>p.saldo) || loans[0])}</span>` : ""),
           esc(c.documento),
-          esc(c.telefono) || "—",
+          c.telefono ? "+591 " + esc(c.telefono) : "—",
           loans.length,
           money(sum(loans, "abonado")),
           money(sum(loans, "saldo")),
@@ -887,7 +1230,7 @@ function list() {
           const c = client(p.cliente);
           return [
             btn("ficha", esc(c.nombre), c.id, "link") +
-              `<small>#${p.id} · ${date(p.inicio)}</small>`,
+              `<small>${date(p.inicio)}</small>`,
             `${money(agreed(p))}<small>Capital ${money(p.capital)}</small>`,
             money(p.abonado),
             money(p.saldo),
@@ -904,7 +1247,11 @@ function list() {
           : "Cliente|Total acordado|Pagado|Por pagar|Vencimiento|Estado|",
         rows,
       )
-    : `<div class="empty"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="#e9fbfd"/><g stroke="#006d70" stroke-width="2" fill="white"><rect x="18" y="14" width="28" height="36" rx="4"/><path d="M24 23h16M24 30h16M24 37h9"/></g></svg><h2>${empty ? (clients ? "Aún no hay clientes" : "Aún no hay préstamos") : "Sin resultados"}</h2><p>${empty ? (data.clientes.length ? "Crea un préstamo para consultar aquí sus cuotas y pagos." : "Registra tu primer cliente para empezar.") : "Prueba con otra búsqueda o filtro."}</p>${empty ? (data.clientes.length ? btn("crear", "Crear préstamo", "", "primary") : btn("nuevo", "Registrar cliente", "", "primary")) : ""}</div>`;
+    : blank(
+        empty ? (clients ? "Aún no hay clientes" : "Aún no hay préstamos") : "Sin resultados",
+        empty ? (data.clientes.length ? "Crea un préstamo para consultar aquí sus cuotas y pagos." : "Registra tu primer cliente para empezar.") : "Prueba con otra búsqueda o filtro.",
+        empty ? (data.clientes.length ? btn("crear", "Crear préstamo", "", "primary") : btn("nuevo", "Registrar cliente", "", "primary")) : "",
+      );
 }
 const searchKey = (v) =>
     v
@@ -1004,26 +1351,84 @@ function kardex(c, loan) {
   const loans = loan ? [loan] : data.prestamos.filter(p => p.cliente === c.id);
   const rows = loans.flatMap(movements).sort((a,b) =>
     a.fecha.localeCompare(b.fecha) || a.id - b.id || a.prestamo - b.prestamo);
-  modal(loan ? `Kardex · Préstamo #${loan.id}` : "Kardex del cliente",
+  modal(loan ? `Kardex · ${date(loan.inicio)}` : "Kardex del cliente",
     `<section class="kardex">
       <div class="row"><h3>${esc(c.nombre)}</h3>
-      ${loan ? btn("ver", "Volver al préstamo", loan.id) : btn("ficha", "Volver a la ficha", c.id)}</div>
+      <div class="actions">${rows.length ? '<button type="button" data-kardex="csv">Exportar Excel</button><button type="button" data-kardex="print">Imprimir / PDF</button>' : ""}
+      ${loan ? btn("ver", "Volver al préstamo", loan.id) : btn("ficha", "Volver a la ficha", c.id)}</div></div>
       ${loans.length > 1 ? `<label>Filtrar por préstamo<select>
         <option value="">Todos los préstamos</option>
-        ${loans.map(p => `<option value="${p.id}">#${p.id} · ${date(p.inicio)} · ${money(p.capital)}</option>`).join("")}
+        ${loans.map(p => `<option value="${p.id}">${date(p.inicio)} · ${money(p.capital)}</option>`).join("")}
       </select></label>` : ""}
       ${rows.length ? `<p>${methods[data.ajustes?.metodo || "proporcional"]} · El saldo de cada préstamo comienza con el capital entregado más el interés pactado. En los abonos se muestra el interés cobrado.</p>` : ""}
       <div class="kardex-rows"></div>
     </section>`);
   const filter = dlg.querySelector(".kardex select");
-  function draw() {
+  const currentScope = () => {
     const id = Number(filter?.value);
-    const selected = loans.filter(p => !id || p.id === id);
+    return {
+      id,
+      selected: loans.filter(p => !id || p.id === id),
+      visible: rows.filter(x => !id || x.prestamo === id),
+    };
+  };
+  const csvBtn = dlg.querySelector('[data-kardex="csv"]');
+  const printBtn = dlg.querySelector('[data-kardex="print"]');
+  if (csvBtn) csvBtn.onclick = () => {
+    const { id, visible } = currentScope();
+    const safeName = c.nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || c.id;
+    const tag = id ? `prestamo-${id}` : loan ? `prestamo-${loan.id}` : safeName;
+    downloadXlsx(`kardex-${tag}-${data.hoy || "export"}.xlsx`,
+      id ? `Kardex #${id}` : loan ? `Kardex #${loan.id}` : "Kardex",
+      ["Fecha", "Préstamo", "Movimiento", "Nota", "Monto (BOB)", "Capital (BOB)", "Interés (BOB)", "Saldo del préstamo (BOB)"],
+      visible.map(x => [
+        date(x.fecha),
+        "#" + x.prestamo,
+        x.id ? (x.balance ? "Abono #" : "Pago final #") + x.id : "Desembolso",
+        x.nota || (x.id ? "" : "Interés pactado"),
+        { type: "money", v: x.importe / 100 },
+        { type: "money", v: x.principal / 100 },
+        { type: "money", v: x.interest / 100 },
+        { type: "money", v: x.balance / 100 },
+      ]));
+  };
+  if (printBtn) printBtn.onclick = () => {
+    const { id, selected, visible } = currentScope();
+    const scopeTitle = id ? `Kardex · ${date(loans.find(p => p.id === id)?.inicio || "")}` : loan ? `Kardex · ${date(loan.inicio)}` : "Kardex del cliente";
+    printStatement({
+      title: `${scopeTitle} — ${c.nombre}`,
+      subtitle: `CI ${c.documento}${c.telefono ? " · Tel. +591 " + c.telefono : ""} · ${methods[data.ajustes?.metodo || "proporcional"]}`,
+      body: `<div class="print-grid print-summary">
+        <div><span>Préstamos incluidos</span><b>${selected.length}</b></div>
+        <div><span>Movimientos</span><b>${visible.length}</b></div>
+        <div><span>Saldo pendiente</span><b>${money(sum(selected, "saldo"))}</b></div>
+      </div>
+      <div class="print-block">
+        <h2>Movimientos cronológicos</h2>
+        <table class="print-table">
+          <thead><tr><th>Fecha</th><th>Préstamo</th><th>Movimiento</th><th>Monto</th><th>Capital</th><th>Interés</th><th>Saldo</th></tr></thead>
+          <tbody>${visible.map(x => `<tr>
+            <td>${date(x.fecha)}</td>
+            <td>#${x.prestamo}</td>
+            <td>${x.id ? (x.balance ? "Abono" : "Pago final") + " #" + x.id + (x.nota ? " · " + esc(x.nota) : "") : "Desembolso"}</td>
+            <td>${money(x.importe)}</td>
+            <td>${money(x.principal)}</td>
+            <td>${money(x.interest)}${x.id ? "" : " (Pactado)"}</td>
+            <td><b>${money(x.balance)}</b></td>
+          </tr>`).join("")}</tbody>
+        </table>
+      </div>`,
+    });
+  };
+  function draw() {
+    const { selected, visible } = currentScope();
+    if (csvBtn) csvBtn.disabled = !visible.length;
+    if (printBtn) printBtn.disabled = !visible.length;
     dlg.querySelector(".kardex-rows").innerHTML = !selected.length
       ? "<p>Este cliente aún no tiene movimientos.</p>"
       : `<h3>Saldo pendiente · ${money(sum(selected, "saldo"))}</h3>` +
         table("Fecha|Préstamo|Movimiento|Monto|Capital|Interés|Saldo del préstamo",
-          rows.filter(x => !id || x.prestamo === id).map(x => [
+          visible.map(x => [
             date(x.fecha), btn("ver", "#" + x.prestamo, x.prestamo, "link"),
             x.id ? (x.balance ? "Abono" : "Pago final") + " #" + x.id +
               (x.nota ? `<small>${esc(x.nota)}</small>` : "") : "Desembolso",
@@ -1038,12 +1443,13 @@ function kardex(c, loan) {
 
 function detail(p) {
   modal(
-    "Préstamo #" + p.id,
+    "Préstamo · " + date(p.inicio),
     `<h3>${esc(client(p.cliente).nombre)} · ${badge(p)}</h3><p>Entrega ${date(p.inicio)} · Vencimiento ${date(p.cuotas.at(-1).fecha)}<br>${plan(p)} · ${p.tasa ? "Interés " + p.tasa / 100 + "%" : "Sin interés"}</p>${totals([p])}
  ${p.vencido ? "<p>Atrasado " + money(p.vencido) + "</p>" : ""}
- <div class="actions">${p.saldo ? btn("pagar", "Registrar pago", p.id, "primary") : ""}${btn("kardex", "Kardex", p.id)}${btn("ficha", "Ver ficha del cliente", p.cliente)}</div>
- <div class="correction-actions">${btn("editar-prestamo","Editar préstamo",p.id)}
- ${data.puesto === 1 ? btn("anular-prestamo","Anular préstamo",p.id,"void-action") : ""}</div>
+ <div class="loan-detail-actions">
+   <div class="actions primary-tier">${p.saldo ? btn("pagar", "Registrar pago", p.id, "primary") : ""}${btn("kardex", "Kardex", p.id)}${btn("imprimir-prestamo", "Imprimir / PDF", p.id)}${btn("ficha", "Ver ficha", p.cliente)}${btn("editar-prestamo","Editar",p.id)}</div>
+   ${data.puesto === 1 ? `<div class="danger-tier">${btn("anular-prestamo","Anular préstamo",p.id,"void-action")}</div>` : ""}
+ </div>
  <h3>Pagos</h3>${
    p.pagos.length
      ? table(
@@ -1168,6 +1574,10 @@ function loanSteps(f) {
           [["Primera cuota",date(f.primera.value)],["Última cuota",date(dueDate(f.primera.value,Number(f.numero.value)-1,f.plan.value))]])];
       f.querySelector(".loan-review").innerHTML = summary.map(([name,value])=>
         `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("");
+      const prevNotify = f.querySelector(".notify-option");
+      if (prevNotify) prevNotify.remove();
+      const isEditLoan = /^Editar préstamo/.test(dlg.querySelector("h2")?.textContent || "");
+      f.querySelector(".loan-review").insertAdjacentHTML("afterend", notifyOptionHtml(c, isEditLoan ? "Enviar plan actualizado por correo" : "Enviar informe del préstamo por correo"));
     }
     dlg.scrollTop = 0;
     pages[step].querySelector("h3").focus({preventScroll:true});
@@ -1221,7 +1631,14 @@ function form(title, path, html, id, record = null, cancel = false) {
     }
   }
   current.querySelectorAll('input[type=date]').forEach(dateField);
-  const validar = path === "clientes" ? validarFormularioCliente(current) : null;
+  const validarCorreoCliente = path === "clientes"
+    ? validateEmailField(current.elements.correo, current.elements.correo.closest(".client-field"), {
+        bloquearTypo: true,
+        verificarDominio: true,
+        opcional: true,
+      })
+    : null;
+  const validar = path === "clientes" ? validarFormularioCliente(current, { customEmailValidator: true }) : null;
   let saving = false;
   current.onsubmit = async (e) => {
     e.preventDefault();
@@ -1229,7 +1646,7 @@ function form(title, path, html, id, record = null, cancel = false) {
     const submit = f.querySelector("[type=submit]");
     const alert = f.querySelector("aside");
     if (saving || submit.disabled) return;
-    if (validar && !validar()) return;
+    if (validar && (!validar() || (validarCorreoCliente && !validarCorreoCliente()))) return;
     const fields = Object.fromEntries(new FormData(f));
     if (record) {
       if (!fields.motivo.trim()) {
@@ -1244,13 +1661,33 @@ function form(title, path, html, id, record = null, cancel = false) {
       const amount = Math.round(Number(fields.importe) * 100);
       fields.repeticion = loan.pagos.filter(x =>
         x.fecha === fields.fecha && x.importe === amount).length;
-      if (fields.repeticion && !confirm(
-        `Ya hay un pago de ${money(amount)} del ${date(fields.fecha)} en el préstamo #${id}. ¿Registrar otro abono distinto por el mismo monto?`
-      )) return;
+      if (fields.repeticion) {
+        saving = true;
+        submit.disabled = true;
+        const ok = await askConfirm({
+          title: "¿Registrar pago repetido?",
+          message: `Ya hay un pago de ${money(amount)} del ${date(fields.fecha)} en el préstamo #${id}. ¿Deseas registrar otro abono distinto por el mismo monto?`,
+          acceptLabel: "Registrar igual",
+          iconKey: "pagos",
+        });
+        if (!ok) {
+          saving = false;
+          submit.disabled = false;
+          return;
+        }
+      }
     }
     saving = true;
     submit.disabled = true;
+    submit.classList.add("is-loading");
+    submit.setAttribute("aria-busy", "true");
     alert.textContent = "";
+    const resetSubmit = () => {
+      saving = false;
+      submit.disabled = false;
+      submit.classList.remove("is-loading");
+      submit.removeAttribute("aria-busy");
+    };
     let result;
     try {
       const r = await api("/" + path, {
@@ -1258,6 +1695,7 @@ function form(title, path, html, id, record = null, cancel = false) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...fields,
+          ...(f.elements.notificar ? { notificar: f.elements.notificar.checked } : {}),
           ...(path === "ajustes" ? { simbolo: "BOB" } : {}),
           id,
         }),
@@ -1276,17 +1714,16 @@ function form(title, path, html, id, record = null, cancel = false) {
         ci.setAttribute("aria-invalid", "true");
         ci.nextElementSibling.textContent = result.error;
         ci.focus();
-        saving = false;
-        submit.disabled = false;
+        resetSubmit();
         return;
       }
       if (!r.ok) throw Error(result.error || `No se pudo guardar (HTTP ${r.status}).`);
     } catch (err) {
       alert.textContent = userMessage(err);
-      saving = false;
-      submit.disabled = false;
+      resetSubmit();
       return;
     }
+    resetSubmit();
     data = result;
     dlg.close();
     term = "";
@@ -1296,24 +1733,24 @@ function form(title, path, html, id, record = null, cancel = false) {
       if (path === "clientes") profile(client(record.id));
       else if (path === "prestamos" && cancel) profile(client(record.cliente));
       else detail(data.prestamos.find(x => x.id === id));
+      const notice = emailToast(path, result.correo);
+      showToast(notice || (cancel ? "Registro anulado." : "Cambios guardados."), toastTone(result.correo), notice ? 4600 : 2800);
       return;
     }
     if (path === "prestamos") page = "inicio";
     if (path === "clientes") page = "clientes";
     render();
-    if (path !== "clientes" && path !== "ajustes")
+    if (path !== "clientes" && path !== "ajustes") {
       detail(
         path === "prestamos"
           ? (data.prestamos.find((p) => p.id === result.guardado) ??
               data.prestamos[0])
           : data.prestamos.find((p) => p.id === id),
       );
-    else {
-      clearTimeout(timer);
-      q("output").hidden = false;
-      q("output").textContent =
-        path === "ajustes" ? "Parámetros guardados" : "Cliente registrado";
-      timer = setTimeout(() => (q("output").hidden = true), 2400);
+      const notice = emailToast(path, result.correo);
+      if (notice) showToast(notice, toastTone(result.correo), 4600);
+    } else {
+      showToast(path === "ajustes" ? "Parámetros guardados" : "Cliente registrado", "success", 2800);
     }
   };
 }
@@ -1343,7 +1780,7 @@ document.onclick = (e) => {
         .map((p) =>
           btn(
             "pagar",
-            `<span>${esc(client(p.cliente).nombre)}<small>#${p.id} · ${date(p.inicio)}</small></span><b>${money(p.saldo)}</b>`,
+            `<span>${esc(client(p.cliente).nombre)}<small>Entrega ${date(p.inicio)}</small></span><b>${money(p.saldo)}</b>`,
             p.id,
             "movement",
           ),
@@ -1368,13 +1805,17 @@ document.onclick = (e) => {
     });
     return list();
   }
+  if (a === "exportar-csv") return exportViewCsv();
+  if (a === "imprimir-cliente") return printClientStatement(client(id));
+  if (a === "imprimir-prestamo") return printLoanStatement(p);
   if (a === "editar-cliente") return form("Editar cliente","clientes",camposCliente,id,client(id));
   if (a.startsWith("anular-") && data.puesto !== 1) return;
   if (a === "anular-prestamo") {
     if (p.pagos.length) return modal("Préstamo con pagos",
       `<p>Este préstamo tiene pagos vigentes por ${money(p.abonado)}. Revisa cada pago antes de anularlo.</p>${btn("ver","Volver al préstamo",id)}`);
     return form("Anular préstamo #" + id,"prestamos",
-      `<p>${esc(client(p.cliente).nombre)} · Capital ${money(p.capital)}. Se retirará del saldo por cobrar un total de ${money(p.total)}. El historial quedará en Auditoría.</p>`,id,p,true);
+      `<p>${esc(client(p.cliente).nombre)} · Capital ${money(p.capital)}. Se retirará del saldo por cobrar un total de ${money(p.total)}. El historial quedará en Auditoría.</p>` +
+      notifyOptionHtml(client(p.cliente), "Enviar constancia de anulación por correo"),id,p,true);
   }
   if (a === "editar-pago" || a === "anular-pago") {
     const loan = data.prestamos.find(l => l.pagos.some(x => x.id === id));
@@ -1382,11 +1823,13 @@ document.onclick = (e) => {
     const available = loan.saldo + receipt.importe;
     const description = `<p>${esc(client(loan.cliente).nombre)} · Préstamo #${loan.id}<br>Pago de ${money(receipt.importe)} del ${date(receipt.fecha)}</p>`;
     if (a === "anular-pago") return form("Anular pago #" + id,"pagos",
-      description + `<p>El saldo pendiente pasará de ${money(loan.saldo)} a ${money(available)}. La anulación quedará en Auditoría.</p>`,loan.id,receipt,true);
+      description + `<p>El saldo pendiente pasará de ${money(loan.saldo)} a ${money(available)}. La anulación quedará en Auditoría.</p>` +
+      notifyOptionHtml(client(loan.cliente), "Enviar constancia de anulación por correo"),loan.id,receipt,true);
     form("Editar pago #" + id,"pagos",description +
       input("Importe (BOB)","importe","number",amount + ` max="${available/100}"`) +
       input("Fecha","fecha","date",`required min="${loan.inicio}" max="${today}"`) +
-      '<label class="wide">Nota (opcional)<input name="nota" maxlength="240"></label><p id="balance-preview" aria-live="polite"></p>',
+      '<label class="wide">Nota (opcional)<input name="nota" maxlength="240"></label><p id="balance-preview" aria-live="polite"></p>' +
+      notifyOptionHtml(client(loan.cliente), "Enviar comprobante actualizado por correo"),
       loan.id,receipt);
     const f = dlg.querySelector("form");
     f.oninput = () => {
@@ -1513,14 +1956,16 @@ document.onclick = (e) => {
           "date",
           `required min="${p.inicio}" max="${today}" value="${today}"`,
         ) +
-        '<label class="wide">Nota (opcional)<input name="nota" maxlength="240" placeholder="Ej. Abono en efectivo"></label>',
+        '<label class="wide">Nota (opcional)<input name="nota" maxlength="240" placeholder="Ej. Abono en efectivo"></label>' +
+        notifyOptionHtml(client(p.cliente), "Enviar comprobante de pago por correo"),
       id,
     );
 };
-let correoValido, errorCorreo, errorAcceso, camposCliente, validarFormularioCliente;
-Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs")]).then(([module, correo, cliente]) => {
+let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, downloadXlsx;
+Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs")]).then(([module, correo, cliente, excel]) => {
+    ({ downloadXlsx } = excel);
     ({ camposCliente, validarFormularioCliente } = cliente);
-    ({ correoValido, errorCorreo, errorAcceso } = correo);
+    ({ correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } = correo);
     ({ dueDate, addDays } = module);
     const route = () => {
       if (!document.body.classList.contains("locked")) return;
@@ -1531,7 +1976,6 @@ Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.
       window.scrollTo(0, 0);
       const session = sessionStorage.getItem("carteraSession");
       const invite = location.hash.startsWith("#invitacion=");
-      if (location.hash.startsWith("#restablecer=")) history.replaceState(null, "", "#recuperar");
       const forgot = location.hash === "#recuperar";
       const landing = !invite && !forgot && !session && location.hash !== "#acceso";
       document.title = landing ? "Préstamos Moralba" : forgot || invite ? "Contraseña · Préstamos Moralba" : "Acceso · Préstamos Moralba";
@@ -1698,6 +2142,145 @@ function passwordRules(form, pass, confirmation) {
   return () => {
     if (!validate()) { pass.focus(); return false; }
     return form.reportValidity();
+  };
+}
+
+function changeEmail(pendingEmail = "", step = "solicitar") {
+  const currentEmail = data.cuenta?.correo || "";
+  if (step === "confirmar") {
+    modal("Verifica tu nuevo correo", `<form>
+      <p class="wide">Enviamos un código de 6 dígitos a <strong>${esc(pendingEmail)}</strong>. Ingrésalo para completar el cambio.</p>
+      <div class="wide client-field">
+        <label for="email-otp">Código de verificación</label>
+        <div class="entry"><input id="email-otp" name="codigo" type="text" inputmode="numeric"
+          autocomplete="one-time-code" required maxlength="6" pattern="[0-9]{6}" placeholder="––––––" aria-describedby="email-otp-error"></div>
+      </div>
+      <aside id="email-otp-error" role="alert"></aside>
+      <div class="actions wide">
+        <button type="button" class="change-email-back">Cambiar correo</button>
+        <button type="submit" class="primary">Confirmar correo</button>
+      </div></form>`);
+    const form = dlg.querySelector("form");
+    const code = form.elements.codigo;
+    const submit = form.querySelector("[type=submit]");
+    const alert = form.querySelector("aside");
+    let busy = false;
+    const syncSubmit = () => {
+      submit.disabled = busy || !/^[0-9]{6}$/.test(code.value);
+    };
+    setupOtpField(code, () => {
+      code.removeAttribute("aria-invalid");
+      alert.textContent = "";
+      syncSubmit();
+    });
+    form.querySelector(".change-email-back").onclick = () => changeEmail(pendingEmail, "solicitar");
+    code.focus({preventScroll:true});
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (busy || !/^[0-9]{6}$/.test(code.value)) {
+        alert.textContent = "Ingresa los seis dígitos del código.";
+        code.setAttribute("aria-invalid", "true");
+        code.focus();
+        syncSubmit();
+        return;
+      }
+      busy = code.readOnly = true;
+      syncSubmit();
+      alert.textContent = "";
+      submit.textContent = "Verificando…";
+      try {
+        const result = await postAccount("/cambiar-correo", {
+          accion: "confirmar",
+          correo: pendingEmail,
+          codigo: code.value,
+        });
+        if (!result.completado) {
+          alert.textContent = result.mensaje;
+          code.focus();
+          return;
+        }
+        if (result.session) {
+          sessionStorage.setItem("carteraSession", result.session);
+          delete result.session;
+        }
+        data = result;
+        render();
+        modal("Correo actualizado", `<p>Ahora ingresarás con <strong>${esc(data.cuenta?.correo || pendingEmail)}</strong>.</p>`);
+      } catch (err) {
+        alert.textContent = userMessage(err);
+        code.setAttribute("aria-invalid", "true");
+        code.focus();
+        code.select();
+      } finally {
+        busy = code.readOnly = false;
+        submit.textContent = "Confirmar correo";
+        syncSubmit();
+      }
+    };
+    return;
+  }
+  modal("Cambiar correo", `<form>
+    <p class="wide">Correo actual: <strong>${esc(currentEmail || "—")}</strong>. Te enviaremos un código de seis dígitos al nuevo correo para confirmar que es tuyo.</p>
+    <div class="wide">
+      <label for="email-actual">Contraseña actual</label>
+      <div class="password-entry"><input id="email-actual" name="actual" type="password" required autocomplete="current-password"></div>
+    </div>
+    <div class="wide client-field" id="new-email-wrap">
+      <label for="email-nuevo">Nuevo correo electrónico</label>
+      <input id="email-nuevo" name="correo" type="email" required autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(pendingEmail)}" placeholder="nuevo@correo.com">
+    </div>
+    <div class="wide client-field">
+      <label for="email-repetir">Confirma el nuevo correo</label>
+      <input id="email-repetir" name="repetir" type="email" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Repite el nuevo correo">
+    </div>
+    <aside role="alert"></aside>
+    <button type="submit" class="primary">Enviar código</button></form>`);
+  const form = dlg.querySelector("form");
+  const fields = form.elements;
+  const alert = form.querySelector("aside");
+  const submit = form.querySelector("[type=submit]");
+  addPasswordToggle(fields.actual, "contraseña actual");
+  const validateNew = validateEmailField(fields.correo, form.querySelector("#new-email-wrap"), { bloquearTypo: true, verificarDominio: true });
+  preventSpaces(fields.repetir, fields.repetir.parentElement);
+  dlg.addEventListener("close", () => form.reset(), {once:true});
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    alert.textContent = "";
+    if (!fields.actual.value) {
+      alert.textContent = "Ingresa tu contraseña actual.";
+      fields.actual.focus();
+      return;
+    }
+    if (!validateNew()) return;
+    const nuevo = fields.correo.value.trim().toLowerCase();
+    const repetir = fields.repetir.value.trim().toLowerCase();
+    if (nuevo === currentEmail.toLowerCase()) {
+      alert.textContent = "El nuevo correo debe ser diferente al actual.";
+      fields.correo.focus();
+      return;
+    }
+    if (nuevo !== repetir) {
+      alert.textContent = "Los correos electrónicos no coinciden.";
+      fields.repetir.focus();
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "Enviando…";
+    try {
+      const result = await postAccount("/cambiar-correo", {
+        accion: "solicitar",
+        actual: fields.actual.value,
+        correo: nuevo,
+      });
+      form.reset();
+      changeEmail(result.correo || nuevo, "confirmar");
+    } catch (err) {
+      alert.textContent = userMessage(err);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "Enviar código";
+    }
   };
 }
 
@@ -2103,6 +2686,236 @@ async function realAccess() {
     }
   };
 }
+function notifyOptionHtml(c, label) {
+  if (c?.correo) {
+    return `<label class="wide notify-option notify-check"><input type="checkbox" name="notificar" checked><span>${esc(label)} a <strong>${esc(c.correo)}</strong></span></label>`;
+  }
+  return `<p class="wide notify-option notify-muted">Este cliente no tiene correo registrado; no se enviará notificación.</p>`;
+}
+
+function exportViewCsv() {
+  const stampDay = data.hoy || "export";
+  if (page === "clientes") {
+    const rows = data.clientes.map(c => {
+      const loans = data.prestamos.filter(p => p.cliente === c.id);
+      return [
+        { type: "int", v: c.id },
+        c.nombre,
+        c.documento,
+        c.telefono ? "+591 " + c.telefono : "",
+        c.correo || "",
+        { type: "int", v: loans.length },
+        { type: "money", v: sum(loans, "abonado") / 100 },
+        { type: "money", v: sum(loans, "saldo") / 100 },
+      ];
+    });
+    return downloadXlsx(`clientes-${stampDay}.xlsx`, "Clientes",
+      ["N.º", "Nombre", "CI", "Teléfono", "Correo", "Préstamos", "Pagado (BOB)", "Saldo (BOB)"], rows);
+  }
+  if (page === "inicio") {
+    const rows = data.prestamos.map(p => [
+      { type: "int", v: p.id },
+      client(p.cliente)?.nombre || "",
+      client(p.cliente)?.documento || "",
+      date(p.inicio),
+      { type: "money", v: p.capital / 100 },
+      (p.tasa / 100).toFixed(2).replace(".", ",") + "%",
+      { type: "money", v: agreed(p) / 100 },
+      { type: "money", v: p.abonado / 100 },
+      { type: "money", v: p.saldo / 100 },
+      plan(p),
+      statusOf(p),
+    ]);
+    return downloadXlsx(`prestamos-${stampDay}.xlsx`, "Préstamos",
+      ["N.º", "Cliente", "CI", "Entrega", "Capital (BOB)", "Interés", "Total (BOB)", "Pagado (BOB)", "Saldo (BOB)", "Plan", "Estado"], rows);
+  }
+  if (page === "pagos") {
+    const rows = payments().map(x => [
+      { type: "int", v: x.id },
+      { type: "int", v: x.prestamo },
+      x.c?.nombre || "",
+      x.c?.documento || "",
+      date(x.fecha),
+      { type: "money", v: x.principal / 100 },
+      { type: "money", v: x.interest / 100 },
+      { type: "money", v: x.importe / 100 },
+      x.nota || "",
+    ]);
+    return downloadXlsx(`pagos-${stampDay}.xlsx`, "Pagos",
+      ["Recibo", "Préstamo", "Cliente", "CI", "Fecha", "Capital (BOB)", "Interés (BOB)", "Total (BOB)", "Nota"], rows);
+  }
+}
+
+function printStatement({ title, subtitle, body }) {
+  q("#print-sheet")?.remove();
+  const sheet = document.createElement("section");
+  sheet.id = "print-sheet";
+  sheet.innerHTML = `
+    <div class="print-head">
+      <div class="print-brand">${q("header .brand-mark")?.outerHTML || ""}<div><strong>Préstamos Moralba</strong><span>Estado de cuenta</span></div></div>
+      <div class="print-meta"><div>Emitido: ${stamp(new Date().toISOString(), true, false)}</div><div>Hora de Bolivia</div></div>
+    </div>
+    <h1 class="print-title">${esc(title)}</h1>
+    <p class="print-sub">${esc(subtitle)}</p>
+    ${body}
+    <footer class="print-foot">Documento informativo generado por Préstamos Moralba. Conserva este estado de cuenta como respaldo.</footer>`;
+  document.body.append(sheet);
+  const cleanup = () => { sheet.remove(); window.removeEventListener("afterprint", cleanup); };
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+}
+
+function printClientStatement(c) {
+  const loans = data.prestamos.filter(p => p.cliente === c.id);
+  const allPayments = loans.flatMap(splitPayments).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
+  const loansHtml = loans.length ? loans.map(p => `
+    <div class="print-block">
+      <h2>Préstamo · ${date(p.inicio)} · ${esc(statusOf(p))}</h2>
+      <p class="print-note">Entrega: ${date(p.inicio)} · ${esc(plan(p))} · ${p.tasa ? `Interés ${p.tasa / 100}%` : "Sin interés"}</p>
+      <div class="print-grid">
+        <div><span>Capital</span><b>${money(p.capital)}</b></div>
+        <div><span>Total acordado</span><b>${money(agreed(p))}</b></div>
+        <div><span>Pagado</span><b>${money(p.abonado)}</b></div>
+        <div><span>Saldo</span><b>${money(p.saldo)}</b></div>
+      </div>
+      <table class="print-table">
+        <thead><tr><th>N.º</th><th>Vencimiento</th><th>Importe</th><th>Saldo</th><th>Estado</th></tr></thead>
+        <tbody>${p.cuotas.map((x, i) => `<tr><td>${i + 1}</td><td>${date(x.fecha)}</td><td>${money(x.importe)}</td><td>${money(x.saldo)}</td><td>${esc(installmentState(x))}</td></tr>`).join("")}</tbody>
+      </table>
+    </div>`).join("") : "<p>Sin préstamos registrados.</p>";
+  const paymentsHtml = allPayments.length ? `
+    <div class="print-block">
+      <h2>Historial de pagos</h2>
+      <table class="print-table">
+        <thead><tr><th>Recibo</th><th>Préstamo</th><th>Fecha</th><th>Capital</th><th>Interés</th><th>Total</th></tr></thead>
+        <tbody>${allPayments.map(x => `<tr><td>#${x.id}</td><td>#${x.prestamo}</td><td>${date(x.fecha)}</td><td>${money(x.principal)}</td><td>${money(x.interest)}</td><td>${money(x.importe)}</td></tr>`).join("")}</tbody>
+      </table>
+    </div>` : "";
+  printStatement({
+    title: c.nombre,
+    subtitle: `CI ${c.documento}${c.telefono ? " · Tel. " + c.telefono : ""}${c.correo ? " · " + c.correo : ""}`,
+    body: `<div class="print-grid print-summary">
+      <div><span>Saldo pendiente total</span><b>${money(sum(loans, "saldo"))}</b></div>
+      <div><span>Total pagado</span><b>${money(sum(loans, "abonado"))}</b></div>
+      <div><span>Préstamos activos</span><b>${loans.filter(p => p.saldo).length}</b></div>
+    </div>${loansHtml}${paymentsHtml}`,
+  });
+}
+
+function printLoanStatement(p) {
+  const c = client(p.cliente);
+  const interest = agreed(p) - p.capital;
+  printStatement({
+    title: `Préstamo (${date(p.inicio)}) · ${c.nombre}`,
+    subtitle: `CI ${c.documento}${c.telefono ? " · Tel. " + c.telefono : ""} · Estado: ${statusOf(p)}`,
+    body: `<div class="print-grid print-summary">
+      <div><span>Capital</span><b>${money(p.capital)}</b></div>
+      <div><span>Interés (${p.tasa / 100}%)</span><b>${money(interest)}</b></div>
+      <div><span>Total acordado</span><b>${money(agreed(p))}</b></div>
+      <div><span>Saldo pendiente</span><b>${money(p.saldo)}</b></div>
+    </div>
+    <p class="print-note">Entrega: ${date(p.inicio)} · ${esc(plan(p))} · Total pagado: ${money(p.abonado)}</p>
+    <div class="print-block">
+      <h2>Cronograma de cuotas</h2>
+      <table class="print-table">
+        <thead><tr><th>N.º</th><th>Vencimiento</th><th>Importe</th><th>Saldo</th><th>Estado</th></tr></thead>
+        <tbody>${p.cuotas.map((x, i) => `<tr><td>${i + 1}</td><td>${date(x.fecha)}</td><td>${money(x.importe)}</td><td>${money(x.saldo)}</td><td>${esc(installmentState(x))}</td></tr>`).join("")}</tbody>
+      </table>
+    </div>
+    <div class="print-block">
+      <h2>Pagos registrados</h2>
+      ${p.pagos.length ? `<table class="print-table">
+        <thead><tr><th>Recibo</th><th>Fecha</th><th>Capital</th><th>Interés</th><th>Total</th><th>Nota</th></tr></thead>
+        <tbody>${splitPayments(p).map(x => `<tr><td>#${x.id}</td><td>${date(x.fecha)}</td><td>${money(x.principal)}</td><td>${money(x.interest)}</td><td>${money(x.importe)}</td><td>${esc(x.nota || "—")}</td></tr>`).join("")}</tbody>
+      </table>` : "<p>Sin pagos registrados.</p>"}
+    </div>`,
+  });
+}
+
+function toastTone(info) {
+  if (!info) return "success";
+  if (info.enviado) return "success";
+  if (info.motivo === "no_configurado") return "warn";
+  if (info.motivo === "error") return "error";
+  return "success";
+}
+
+function showToast(message, tone = "success", duration = 3600) {
+  const out = q("output");
+  if (!out || !message) return;
+  const shapes = {
+    success: "M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3",
+    warn: "M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
+    error: "M12 8v4m0 4h.01M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20",
+    info: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 6v6l4 2",
+  };
+  out.dataset.tone = tone;
+  out.setAttribute("role", tone === "error" ? "alert" : "status");
+  out.innerHTML = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${shapes[tone] || shapes.info}"/></svg><span>${esc(message)}</span><button type="button" class="toast-close" aria-label="Cerrar aviso">×</button>`;
+  out.hidden = false;
+  out.querySelector(".toast-close").onclick = () => {
+    clearTimeout(timer);
+    out.hidden = true;
+  };
+  clearTimeout(timer);
+  timer = setTimeout(() => { out.hidden = true; }, duration);
+}
+
+function emailToast(path, info) {
+  if (!info) return "";
+  if (info.enviado) {
+    const labels = {
+      prestamo_nuevo: "Préstamo guardado · Informe enviado al cliente.",
+      prestamo_editado: "Préstamo actualizado · Plan enviado al cliente.",
+      prestamo_anulado: "Préstamo anulado · Constancia enviada al cliente.",
+      pago_nuevo: info.saldado
+        ? "Préstamo saldado · Carta de cancelación enviada."
+        : "Pago registrado · Comprobante enviado al cliente.",
+      pago_editado: "Pago actualizado · Comprobante enviado al cliente.",
+      pago_anulado: "Pago anulado · Constancia enviada al cliente.",
+    };
+    return labels[info.tipo] || (path === "prestamos"
+      ? "Préstamo guardado · Informe enviado al cliente."
+      : info.saldado
+        ? "Préstamo saldado · Carta de cancelación enviada."
+        : "Pago registrado · Comprobante enviado al cliente.");
+  }
+  if (info.motivo === "no_configurado") return "Guardado. Configura GMAIL_APP_PASSWORD para enviar correos.";
+  if (info.motivo === "error") return "Guardado. No se pudo enviar el correo al cliente.";
+  return "";
+}
+
+function askConfirm({ title, message, acceptLabel = "Aceptar", cancelLabel = "Cancelar", danger = false, iconKey = "shield" }) {
+  return new Promise(resolve => {
+    const prompt = document.createElement("dialog");
+    const uid = "confirm-" + Math.random().toString(36).slice(2, 8);
+    prompt.className = "logout-confirm";
+    prompt.setAttribute("aria-labelledby", uid + "-title");
+    prompt.setAttribute("aria-describedby", uid + "-note");
+    prompt.innerHTML = `
+      <div class="logout-icon">${icon(iconKey)}</div>
+      <h2 id="${uid}-title">${esc(title)}</h2>
+      <p id="${uid}-note">${esc(message)}</p>
+      <form method="dialog">
+        <button value="cancel" autofocus>${esc(cancelLabel)}</button>
+        <button value="accept" class="primary${danger ? " void-confirm" : ""}"><span>${esc(acceptLabel)}</span></button>
+      </form>`;
+    let settled = false;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    prompt.onclose = () => {
+      const ok = prompt.returnValue === "accept";
+      prompt.remove();
+      finish(ok);
+    };
+    document.body.append(prompt);
+    prompt.showModal();
+  });
+}
+
 function confirmLogout() {
   const prompt = document.createElement("dialog");
   prompt.className = "logout-confirm";

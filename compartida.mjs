@@ -1,8 +1,16 @@
 import { erroresCliente } from "./public/cliente.mjs";
-import { correoValido, errorCorreo, errorAcceso } from "./public/correo.mjs";
+import { correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } from "./public/correo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { dueDate, addDays } from "./public/calendario.mjs";
+import {
+  notificarPrestamoNuevo,
+  notificarPagoNuevo,
+  notificarPrestamoActualizado,
+  notificarPrestamoAnulado,
+  notificarPagoActualizado,
+  notificarPagoAnulado,
+} from "./correo-clientes.mjs";
 // Sesión opaca para el navegador, compartida entre instancias de Vercel.
 const secret = process.env.SESSION_KEY
   ? Buffer.from(process.env.SESSION_KEY, "hex")
@@ -102,6 +110,80 @@ async function recoveryPermission(client, permiso, consumir) {
 }
 const invalidCode = "El código es incorrecto o ha vencido. Usa el último código recibido o pulsa Reenviar código.";
 const samePasswordMessage = "La nueva contraseña no puede ser igual a tu contraseña actual. Ingresa una contraseña diferente.";
+const isSamePasswordError = error =>
+  error?.code === "same_password" ||
+  /different from the old password/i.test(error?.message || "");
+function makeSupabaseClient(url, token) {
+  let lastNonJsonStatus = null;
+  const client = createClient(url, token, {
+    global: {
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (!response.ok) {
+          const contentType = response.headers.get("content-type") || "";
+          if (!contentType.includes("application/json")) {
+            lastNonJsonStatus = response.status;
+            const target = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || "";
+            let pathName = "";
+            try { pathName = new URL(target).pathname; } catch {}
+            console.error("supabase_non_json", {
+              status: response.status,
+              contentType,
+              cfRay: response.headers.get("cf-ray"),
+              server: response.headers.get("server"),
+              path: pathName,
+            });
+          }
+        }
+        return response;
+      },
+    },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  return { client, nonJsonStatus: () => lastNonJsonStatus };
+}
+
+const mxCache = new Map();
+const MX_TTL_MS = 5 * 60 * 1000;
+const errorDominioInvalido = "Este dominio de correo no existe o no puede recibir mensajes. Usa un proveedor real (ej. gmail.com, hotmail.com, outlook.com, yahoo.com).";
+
+async function consultarDominioMx(correo) {
+  const dominio = String(correo || "").trim().toLowerCase().split("@")[1] || "";
+  if (!dominio || /^(?:example\.(?:com|org|net)|localhost)$/.test(dominio) || /\.(?:test|local|invalid)$/.test(dominio))
+    return true;
+  const cached = mxCache.get(dominio);
+  if (cached && cached.expira > Date.now()) return cached.valido;
+  let resp;
+  try {
+    resp = await fetch(
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(dominio)}&type=MX`,
+      { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(2500) },
+    );
+  } catch {
+    return true; // Si DNS no responde, no bloquear correos legítimos.
+  }
+  if (!resp?.ok) return true;
+  let data;
+  try {
+    data = await resp.json();
+  } catch {
+    return true;
+  }
+  if (typeof data?.Status !== "number") return true;
+  const tieneMx = Array.isArray(data.Answer) && data.Answer.some(a => a?.type === 15);
+  const valido = !(data.Status === 3 || (data.Status === 0 && !tieneMx));
+  if (mxCache.size > 500) mxCache.clear();
+  mxCache.set(dominio, { valido, expira: Date.now() + MX_TTL_MS });
+  return valido;
+}
+
+async function verificarDominioMx(correo) {
+  if (!await consultarDominioMx(correo)) fail(400, errorDominioInvalido);
+}
 async function recoverAccount(client, body, nonJsonStatus = () => null) {
   if (body.accion === "guardar") {
     if (typeof body.password !== "string" || Array.from(body.password).length < 8)
@@ -117,10 +199,7 @@ async function recoverAccount(client, body, nonJsonStatus = () => null) {
     try {
       const result = await client.auth.updateUser({password:body.password});
       if (result.error) {
-        const isSamePassword =
-          result.error.code === "same_password" ||
-          /different from the old password/i.test(result.error.message || "");
-        if (isSamePassword) {
+        if (isSamePasswordError(result.error)) {
           if (grant.until <= Date.now()) fail(400, expired, { requiereCodigo: true });
           const nextPermiso = seal(activeSession, true, grant.until);
           if (!await recoveryPermission(client, nextPermiso, false))
@@ -162,10 +241,9 @@ async function recoverAccount(client, body, nonJsonStatus = () => null) {
 }
 
 export async function shared(path, req, b, cents) {
-  if (path === "/restablecer") fail(410, "Solicita un código desde Recuperar acceso.");
   if ((path === "/login" || (path === "/invitacion" && b?.temporal)) && !correoValido(b?.email))
     fail(400, errorCorreo);
-  if (["/login", "/invitacion", "/cambiar-clave"].includes(path) &&
+  if (["/login", "/invitacion", "/cambiar-clave", "/cambiar-correo"].includes(path) &&
       [b?.password, b?.actual, b?.temporal].some(value => typeof value === "string" && /\s/.test(value)))
     fail(400, "La contraseña no admite espacios.");
   if (path === "/invitaciones" && b?.accion === "invitar") {
@@ -185,37 +263,8 @@ export async function shared(path, req, b, cents) {
     !/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url)
   )
     fail(503, "La aplicación no está disponible en este momento. Inténtalo más tarde.");
-  let lastNonJsonStatus = null;
-  const client = createClient(url, token, {
-    global: {
-      fetch: async (input, init) => {
-        const response = await fetch(input, init);
-        if (!response.ok) {
-          const contentType = response.headers.get("content-type") || "";
-          if (!contentType.includes("application/json")) {
-            lastNonJsonStatus = response.status;
-            const target = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || "";
-            let pathName = "";
-            try { pathName = new URL(target).pathname; } catch {}
-            console.error("supabase_non_json", {
-              status: response.status,
-              contentType,
-              cfRay: response.headers.get("cf-ray"),
-              server: response.headers.get("server"),
-              path: pathName,
-            });
-          }
-        }
-        return response;
-      },
-    },
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-  });
-  if (path === "/recuperar" && req.method === "POST") return recoverAccount(client, b, () => lastNonJsonStatus);
+  const { client, nonJsonStatus } = makeSupabaseClient(url, token);
+  if (path === "/recuperar" && req.method === "POST") return recoverAccount(client, b, nonJsonStatus);
   if (["/login", "/invitacion"].includes(path) && req.method === "POST") {
     const correo = String(b.email || "").trim().toLowerCase();
     if (path === "/login" && /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password))) {
@@ -266,7 +315,7 @@ export async function shared(path, req, b, cents) {
     });
     if (error) {
       if (error.name === "AuthUnknownError")
-        fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${lastNonJsonStatus || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
+        fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${nonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
       if (error.status === 429)
         fail(429, "Demasiados intentos de acceso. Espera unos minutos e inténtalo de nuevo.");
       if (error.name === "AuthRetryableFetchError" || error.status === 0 || error.status >= 500) {
@@ -298,8 +347,8 @@ export async function shared(path, req, b, cents) {
     }
   }
   const saved = unseal(key);
-  if (!saved || (await client.auth.getUser(saved.access_token)).error ||
-      (await client.auth.setSession(saved)).error)
+  const authUser = saved ? await client.auth.getUser(saved.access_token) : null;
+  if (!saved || authUser.error || (await client.auth.setSession(saved)).error)
     fail(401, "Inicia sesión para continuar.");
   if (req.method === "POST" && path === "/logout") {
     await client.auth.signOut({ scope: "local" });
@@ -307,22 +356,108 @@ export async function shared(path, req, b, cents) {
   }
   if (req.method === "GET" && path === "/datos") return snapshot(client);
   if (req.method !== "POST") fail(405, "Método no permitido.");
+  if (path === "/verificar-correo") {
+    const correo = typeof b?.correo === "string" ? b.correo.trim().toLowerCase() : "";
+    const sug = sugerirCorreo(correo);
+    if (sug) return { valido: false, sugerencia: sug, error: errorCorreoDominio(sug) };
+    if (!correoValido(correo)) return { valido: false, error: errorCorreo };
+    const mxOk = await consultarDominioMx(correo);
+    if (!mxOk) return { valido: false, error: errorDominioInvalido };
+    return { valido: true };
+  }
   if (path === "/cambiar-clave") {
     const {data: identity} = await client.auth.getUser();
     if (!identity.user?.email || typeof b.actual !== "string" || !b.actual)
       fail(400, "Ingresa tu contraseña actual.");
-    const check = createClient(url, token, {
-      auth: {persistSession:false, autoRefreshToken:false, detectSessionInUrl:false}
-    });
+    if (b.password === b.actual) fail(400, samePasswordMessage);
+    const { client: check, nonJsonStatus: checkNonJsonStatus } = makeSupabaseClient(url, token);
     const {error} = await check.auth.signInWithPassword({ email:identity.user.email, password:b.actual });
+    if (error?.name === "AuthUnknownError")
+      fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${checkNonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
     if (error) fail(400, "No se pudo verificar la contraseña actual.");
     try {
       const result = await check.auth.updateUser({password:b.password, current_password:b.actual});
-      if (result.error) fail(400,"No se pudo guardar. Elige una contraseña diferente de la actual.");
+      if (result.error) {
+        if (result.error.name === "AuthUnknownError")
+          fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${checkNonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
+        fail(400, isSamePasswordError(result.error) ? samePasswordMessage : "No se pudo guardar la contraseña. Revisa los requisitos e inténtalo de nuevo.");
+      }
       return {ok:true};
     } finally {
       await check.auth.signOut({scope:"local"}).catch(() => {});
     }
+  }
+  if (path === "/cambiar-correo") {
+    const { data: identity } = await client.auth.getUser();
+    const currentEmail = identity.user?.email;
+    if (!currentEmail || !identity.user?.id) fail(401, "Inicia sesión para continuar.");
+    if (b.accion === "solicitar") {
+      if (typeof b.actual !== "string" || !b.actual)
+        fail(400, "Ingresa tu contraseña actual.");
+      const sug = sugerirCorreo(b.correo);
+      if (sug) fail(400, errorCorreoDominio(sug));
+      if (!correoValido(b.correo)) fail(400, errorCorreo);
+      const nuevo = b.correo.trim().toLowerCase();
+      if (nuevo === currentEmail.toLowerCase())
+        fail(400, "El nuevo correo debe ser diferente al actual.");
+      await verificarDominioMx(nuevo);
+      const { client: check, nonJsonStatus: checkNonJsonStatus } = makeSupabaseClient(url, token);
+      const { error: authErr } = await check.auth.signInWithPassword({ email: currentEmail, password: b.actual });
+      if (authErr?.name === "AuthUnknownError")
+        fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${checkNonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
+      if (authErr?.status === 429)
+        fail(429, "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.");
+      if (authErr) fail(400, "No se pudo verificar la contraseña actual.");
+      try {
+        const result = await check.auth.updateUser({ email: nuevo });
+        if (result.error) {
+          if (result.error.name === "AuthUnknownError")
+            fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${checkNonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
+          if (result.error.status === 429)
+            fail(429, "Espera unos minutos antes de solicitar otro cambio de correo.");
+          if (["email_exists", "user_already_exists"].includes(result.error.code) ||
+              /already.*(?:registered|exists)/i.test(result.error.message || ""))
+            fail(409, "Ese correo ya está en uso por otra cuenta.");
+          fail(400, "No se pudo iniciar el cambio de correo. Revisa los datos e inténtalo más tarde.");
+        }
+        return { ok: true, correo: nuevo };
+      } finally {
+        await check.auth.signOut({ scope: "local" }).catch(() => {});
+      }
+    }
+    if (b.accion === "confirmar") {
+      if (!correoValido(b.correo)) fail(400, errorCorreo);
+      if (typeof b.codigo !== "string" || !/^[0-9]{6}$/.test(b.codigo))
+        fail(400, "Ingresa los seis dígitos del código.");
+      const destino = b.correo.trim().toLowerCase();
+      const { client: verifier, nonJsonStatus: verifyNonJsonStatus } = makeSupabaseClient(url, token);
+      const { data: verified, error: verifyErr } = await verifier.auth.verifyOtp({
+        email: destino, token: b.codigo, type: "email_change",
+      });
+      if (verifyErr?.name === "AuthUnknownError")
+        fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${verifyNonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
+      if (verifyErr?.status === 429)
+        fail(429, "Demasiados intentos. Vuelve a intentarlo más tarde.");
+      if (verifyErr?.status >= 500 || verifyErr?.status === 0)
+        fail(503, "No se pudo verificar el código. Vuelve a intentarlo.");
+      if (verifyErr || !verified?.user)
+        fail(400, "El código es incorrecto o ha vencido. Usa el último código recibido.");
+      if (verified.user.id !== identity.user.id) {
+        await verifier.auth.signOut({ scope: "local" }).catch(() => {});
+        fail(403, "El código no corresponde a tu cuenta.");
+      }
+      if (!verified.session) {
+        return {
+          ok: true,
+          completado: false,
+          mensaje: "Código verificado, pero falta completar la confirmación en Supabase.",
+        };
+      }
+      const nextSession = seal(verified.session);
+      const snap = await snapshot(verifier);
+      return { ...snap, ok: true, completado: true, session: nextSession };
+    }
+    fail(400, "Acción no válida.");
   }
   if (path === "/perfil") {
     const nombre = String(b.nombre || "").trim().replace(/\s+/g, " ");
@@ -344,14 +479,38 @@ export async function shared(path, req, b, cents) {
     }
     if (cambio && !accesos) fail(409, "El bloqueo de cuentas aún no está habilitado.");
     if (cambio || (accesos && b.accion === "estado")) return accesos;
+    const correoInvitar = typeof b.correo === "string" ? b.correo.trim().toLowerCase() : "";
+    const ownEmail = authUser?.data?.user?.email?.trim().toLowerCase() || "";
+    if (b.accion === "invitar" && b.version == null) {
+      const sug = sugerirCorreo(correoInvitar);
+      if (sug) fail(400, errorCorreoDominio(sug));
+      if (!correoValido(correoInvitar)) fail(400, errorCorreo);
+      if (ownEmail && correoInvitar === ownEmail)
+        fail(409, "Este correo ya está en uso por tu propia cuenta. Ingresa el correo de otra persona.");
+      if (accesos?.activas?.some(x => String(x.correo || "").trim().toLowerCase() === correoInvitar))
+        fail(409, "Este correo ya está en uso en la cartera. Ingresa un correo diferente.");
+      await verificarDominioMx(correoInvitar);
+    }
     const response = await fetch(url + "/functions/v1/segunda-prestamista", {
       method: "POST",
       headers: { apikey: token, Authorization: "Bearer " + saved.access_token, "Content-Type": "application/json" },
       body: JSON.stringify({ accion: b.accion, correo: b.correo, version: b.version }),
     });
     const result = await response.json();
-    if (!response.ok) fail(response.status === 403 ? 400 : response.status,
-      result.error || "No se pudo gestionar la invitación.");
+    if (!response.ok) {
+      let msg = result.error || "No se pudo gestionar la invitación.";
+      let status = response.status === 403 ? 400 : response.status;
+      if (b.accion === "invitar" && msg === "Escribe el correo de la otra prestamista.") {
+        status = ownEmail && correoInvitar === ownEmail ? 409 : 400;
+        msg = ownEmail && correoInvitar === ownEmail
+          ? "Este correo ya está en uso por tu propia cuenta. Ingresa el correo de otra persona."
+          : "Ingresa un correo electrónico válido de otra persona.";
+      } else if (b.accion === "invitar" && msg === "Ese correo no está disponible para una nueva invitación.") {
+        status = 409;
+        msg = "Este correo ya está en uso o tiene una invitación activa. Ingresa un correo diferente.";
+      }
+      fail(status, msg);
+    }
     if (accesos) result.activas = accesos.activas;
     return result;
   }
@@ -365,11 +524,13 @@ export async function shared(path, req, b, cents) {
     case "/clientes": {
       const [errorCliente] = Object.values(erroresCliente(b));
       if (errorCliente) fail(400, errorCliente);
+      const correoCliente = b.correo?.trim() || null;
+      if (correoCliente) await verificarDominioMx(correoCliente);
       campos = {
         nombre: b.nombre.trim().normalize("NFC"),
         documento: b.documento.trim(),
         telefono: (b.telefono ?? "").trim(),
-        correo: b.correo?.trim() || null,
+        correo: correoCliente,
       };
       break;
     }
@@ -409,9 +570,25 @@ export async function shared(path, req, b, cents) {
     default:
       fail(404, "Ruta desconocida.");
   }
+  let previo = null;
   if (corregir) {
     if (!Number.isInteger(b.registro) || typeof b.motivo !== "string" || !b.motivo.trim())
       fail(400,"Indica el motivo del cambio.");
+    if (b.notificar !== false && (path === "/prestamos" || path === "/pagos")) {
+      try {
+        const before = await snapshot(client);
+        if (path === "/prestamos") {
+          const p = before.prestamos.find(x => x.id === b.registro);
+          const c = p && before.clientes.find(x => x.id === p.cliente);
+          if (p && c) previo = { prestamo: p, cliente: c };
+        } else {
+          const p = before.prestamos.find(x => x.pagos?.some(g => g.id === b.registro));
+          const pago = p?.pagos?.find(g => g.id === b.registro);
+          const c = p && before.clientes.find(x => x.id === p.cliente);
+          if (p && pago && c) previo = { prestamoId: p.id, pago, cliente: c };
+        }
+      } catch { /* No bloquear la corrección si falla la lectura previa para el correo. */ }
+    }
     const result = await client.rpc("cartera_corregir", {
       tipo:path.slice(1), registro:b.registro, version_in:b.revision ?? 0,
       anular:b.operacion === "anular", razon:b.motivo.trim(), campos:campos || {}
@@ -438,7 +615,10 @@ export async function shared(path, req, b, cents) {
     if (msg.includes("telefono")) fail(400, "El teléfono debe tener exactamente 8 dígitos.");
     if (msg.includes("nombre")) fail(400, "Revisa el nombre completo del cliente (máximo 120 caracteres).");
   }
-  if (error)
+  if (error) {
+    if (!["23505", "P0001", "22P02"].includes(error.code)) {
+      console.error("db_error", { code: error.code, path });
+    }
     fail(
       error.code === "23505" ? 409 : 400,
       error.code === "23505"
@@ -447,13 +627,57 @@ export async function shared(path, req, b, cents) {
           ? error.message
           : error.code === "22P02"
             ? "Uno de los campos tiene un formato inválido. Revisa los datos."
-            : error.message
-              ? "No se guardó el cambio: " + error.message
-              : "No se guardó el cambio. Revisa los datos y permisos.",
+            : "No se guardó el cambio. Revisa los datos y permisos.",
     );
+  }
+  let snap;
   try {
-    return { ...(await snapshot(client)), guardado: data.id };
+    snap = await snapshot(client);
   } catch {
     fail(503, "Cambio guardado. Recarga la página antes de continuar.");
   }
+  let correo = null;
+  if (b.notificar !== false && (path === "/prestamos" || path === "/pagos")) {
+    if (!corregir) {
+      if (path === "/prestamos") {
+        const prestamo = snap.prestamos.find((p) => p.id === data.id);
+        const cliente = prestamo && snap.clientes.find((c) => c.id === prestamo.cliente);
+        correo = prestamo && cliente
+          ? { ...(await notificarPrestamoNuevo(cliente, prestamo, snap.ajustes)), tipo: "prestamo_nuevo" }
+          : { enviado: false, motivo: "sin_correo", tipo: "prestamo_nuevo" };
+      } else {
+        const prestamo = snap.prestamos.find((p) => p.id === campos.prestamo);
+        const pago = prestamo?.pagos?.find((x) => x.id === data.id);
+        const cliente = prestamo && snap.clientes.find((c) => c.id === prestamo.cliente);
+        correo = prestamo && pago && cliente
+          ? await notificarPagoNuevo(cliente, prestamo, pago, snap.ajustes)
+          : { enviado: false, motivo: "sin_correo", tipo: "pago_nuevo" };
+      }
+    } else {
+      const razon = b.motivo.trim();
+      if (path === "/prestamos" && b.operacion === "editar") {
+        const prestamo = snap.prestamos.find((p) => p.id === b.registro);
+        const cliente = prestamo && snap.clientes.find((c) => c.id === prestamo.cliente);
+        correo = prestamo && cliente
+          ? await notificarPrestamoActualizado(cliente, prestamo, snap.ajustes, razon)
+          : { enviado: false, motivo: "sin_correo", tipo: "prestamo_editado" };
+      } else if (path === "/prestamos" && b.operacion === "anular" && previo?.prestamo) {
+        correo = await notificarPrestamoAnulado(previo.cliente, previo.prestamo, razon);
+      } else if (path === "/pagos" && b.operacion === "editar") {
+        const prestamo = snap.prestamos.find((p) => p.pagos?.some((x) => x.id === b.registro));
+        const pago = prestamo?.pagos?.find((x) => x.id === b.registro);
+        const cliente = prestamo && snap.clientes.find((c) => c.id === prestamo.cliente);
+        correo = prestamo && pago && cliente
+          ? await notificarPagoActualizado(cliente, prestamo, pago, snap.ajustes, razon)
+          : { enviado: false, motivo: "sin_correo", tipo: "pago_editado" };
+      } else if (path === "/pagos" && b.operacion === "anular" && previo?.pago) {
+        const prestamo = snap.prestamos.find((p) => p.id === previo.prestamoId);
+        const cliente = prestamo && snap.clientes.find((c) => c.id === prestamo.cliente);
+        correo = prestamo && cliente
+          ? await notificarPagoAnulado(cliente, prestamo, previo.pago, razon)
+          : { enviado: false, motivo: "sin_correo", tipo: "pago_anulado" };
+      }
+    }
+  }
+  return { ...snap, guardado: data.id, ...(correo ? { correo } : {}) };
 }

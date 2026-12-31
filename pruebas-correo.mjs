@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { shared } from "./compartida.mjs";
-import { errorCorreo, errorAcceso } from "./public/correo.mjs";
+import { errorCorreo, errorAcceso, correoValido, sugerirCorreo, errorCorreoDominio } from "./public/correo.mjs";
 
 process.env.SUPABASE_URL = "https://local-test.supabase.co";
 process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_test";
@@ -12,6 +12,31 @@ globalThis.fetch = async (_, opts) => {
 };
 try {
   assert.equal(errorCorreo, "Ingresa un correo electrónico válido");
+  assert.equal(sugerirCorreo("alessandrorr1007@gmail.om"), "alessandrorr1007@gmail.com");
+  assert.equal(sugerirCorreo("alessandrorr1007@gail.com"), "alessandrorr1007@gmail.com");
+  assert.equal(sugerirCorreo("alessandrorr1007@gmaol.com"), "alessandrorr1007@gmail.com");
+  assert.equal(sugerirCorreo("alessandrorr1007@gail.om"), "alessandrorr1007@gmail.com");
+  assert.equal(sugerirCorreo("ana@gmial.com"), "ana@gmail.com");
+  assert.equal(sugerirCorreo("ana@htmail.com"), "ana@hotmail.com");
+  assert.equal(sugerirCorreo("ana@hotmal.es"), "ana@hotmail.es");
+  assert.equal(sugerirCorreo("ana@outlok.com.bo"), "ana@outlook.com.bo");
+  assert.equal(sugerirCorreo("ana@hotamil.com"), "ana@hotmail.com");
+  assert.equal(sugerirCorreo("ana@hotmail.con"), "ana@hotmail.com");
+  assert.equal(sugerirCorreo("ana@outluk.com"), "ana@outlook.com");
+  assert.equal(sugerirCorreo("ana@outlook.om"), "ana@outlook.com");
+  assert.equal(sugerirCorreo("ana@yajoo.com"), "ana@yahoo.com");
+  assert.equal(sugerirCorreo("ana@yahoo.comm"), "ana@yahoo.com");
+  assert.equal(sugerirCorreo("ana@iclud.com"), "ana@icloud.com");
+  assert.equal(correoValido("ana@empresa.con"), false);
+  assert.equal(correoValido("ana@empresa.bo"), true);
+  assert.equal(correoValido("ana@dominio.co"), true);
+  assert.equal(correoValido("ana@gmail.com"), true);
+  assert.equal(correoValido("ana@hotmail.es"), true);
+  assert.equal(correoValido("ana@outlook.com.bo"), true);
+  for (const ok of ["ana@gmail.com", "ana@mail.com", "ana@ymail.com", "ana@email.com", "ana@proton.me", "ana@live.com", "ana@love.com", "ana@hotmail.es", "ana@outlook.com.bo", "ana@empresa.bo"]) {
+    assert.equal(sugerirCorreo(ok), null, `no debe sugerir cambio para ${ok}`);
+  }
+  assert.equal(errorCorreoDominio("ana@gmail.com"), "¿Quisiste decir ana@gmail.com? Revisa el dominio del correo.");
   const login = email => shared("/login", { method: "POST", headers: {} }, { email, password: "local" });
   for (const valor of [null, "", "  ", "nombre", "a@", "a@b", "@b.com", "a@b..com", "a@@b.com", "a b@c.com"]) {
     await assert.rejects(login(valor), { status: 400, message: errorCorreo });
@@ -187,6 +212,77 @@ try {
       assert.equal(calls.some(c => c.u.includes("/logout")), true, "debe revocar la sesión si la cuenta no tiene acceso");
     } finally {
       globalThis.fetch = prevFetch;
+    }
+    // En /cambiar-clave debe rechazar una contraseña igual a la actual con el mensaje claro.
+    const prevChangeFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("/auth/v1/token?grant_type=password")) return Response.json(fakeSession);
+      if (u.includes("/rpc/cartera_estado")) {
+        return Response.json({ puesto: 1, nombre: "Ana", hoy: "2026-12-31", ajustes: { dias: 0, metodo: "proporcional", plan: "single", simbolo: "BOB" }, clientes: [], prestamos: [], pagos: [], actividad: [] });
+      }
+      return prevChangeFetch(url, opts);
+    };
+    try {
+      const loginOk = await shared("/login", req, { email: "ana@example.com", password: "ActualPassword1" });
+      assert.ok(loginOk.session);
+      await assert.rejects(
+        shared("/cambiar-clave", { method: "POST", headers: { authorization: "Bearer " + loginOk.session } },
+          { actual: "ActualPassword1", password: "ActualPassword1" }),
+        { status: 400, message: "La nueva contraseña no puede ser igual a tu contraseña actual. Ingresa una contraseña diferente." },
+      );
+
+      // /cambiar-correo: validaciones, solicitud, confirmación, doble confirmación y rechazo por UUID distinto.
+      const authReq = { method: "POST", headers: { authorization: "Bearer " + loginOk.session } };
+      await assert.rejects(
+        shared("/cambiar-correo", authReq, { accion: "solicitar", actual: "ActualPassword1", correo: "ana@example.com" }),
+        { status: 400, message: "El nuevo correo debe ser diferente al actual." },
+      );
+      await assert.rejects(
+        shared("/cambiar-correo", authReq, { accion: "solicitar", actual: "ActualPassword1", correo: "mal-correo" }),
+        { status: 400, message: errorCorreo },
+      );
+      await assert.rejects(
+        shared("/cambiar-correo", authReq, { accion: "confirmar", correo: "nuevo@example.com", codigo: "12345" }),
+        { status: 400, message: "Ingresa los seis dígitos del código." },
+      );
+      const sol = await shared("/cambiar-correo", authReq, { accion: "solicitar", actual: "ActualPassword1", correo: "Nuevo@Example.com" });
+      assert.deepEqual(sol, { ok: true, correo: "nuevo@example.com" });
+
+      let verifyMode = "complete";
+      const baseChangeFetch = globalThis.fetch;
+      globalThis.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.endsWith("/auth/v1/verify")) {
+          if (verifyMode === "mismatch") {
+            return Response.json({ ...fakeSession, user: { id: "otro-uuid", email: "nuevo@example.com" } });
+          }
+          if (verifyMode === "double") {
+            return Response.json({ user: { id: "user-1", email: "nuevo@example.com" }, session: null });
+          }
+          return Response.json({ ...fakeSession, user: { id: "user-1", email: "nuevo@example.com" } });
+        }
+        return baseChangeFetch(url, opts);
+      };
+      try {
+        const done = await shared("/cambiar-correo", authReq, { accion: "confirmar", correo: "nuevo@example.com", codigo: "123456" });
+        assert.equal(done.completado, true);
+        assert.ok(done.session);
+        verifyMode = "double";
+        const pending = await shared("/cambiar-correo", authReq, { accion: "confirmar", correo: "nuevo@example.com", codigo: "123456" });
+        assert.equal(pending.completado, false);
+        assert.ok(pending.mensaje);
+        verifyMode = "mismatch";
+        await assert.rejects(
+          shared("/cambiar-correo", authReq, { accion: "confirmar", correo: "nuevo@example.com", codigo: "123456" }),
+          { status: 403 },
+        );
+      } finally {
+        globalThis.fetch = baseChangeFetch;
+      }
+      console.log("OK: cambiar correo con contraseña actual, OTP y control de doble confirmación/UUID");
+    } finally {
+      globalThis.fetch = prevChangeFetch;
     }
   } finally {
     Date.now = realNow;
