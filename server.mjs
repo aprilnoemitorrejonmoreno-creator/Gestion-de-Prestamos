@@ -23,7 +23,7 @@ createServer(async (req, res) => {
     const image = new URL(meta("image"));
     res.end(`<!doctype html><html lang="es"><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
-      <title>Vista previa · Cartera</title>
+      <title>Vista previa · Préstamos Moralba</title>
       <link rel="icon" href="/favicon.svg" type="image/svg+xml">
       <style>
         body{margin:0;min-height:100svh;display:grid;place-items:center;background:#081c30;color:#f0fcfe;font:16px/1.5 system-ui}

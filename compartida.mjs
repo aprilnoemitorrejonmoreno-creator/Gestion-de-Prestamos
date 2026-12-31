@@ -152,7 +152,10 @@ async function recoverAccount(client, body) {
     fail(503, "No se pudo verificar el código. Vuelve a intentarlo.");
   if (error || !data.session || !data.user) fail(400, invalidCode);
   const permiso = seal(data.session,true);
-  if (!await recoveryPermission(client,permiso,false)) fail(400,invalidCode);
+  if (!await recoveryPermission(client,permiso,false)) {
+    await client.auth.signOut({scope:"local"}).catch(() => {});
+    fail(403, "Esta cuenta no tiene acceso activo a la cartera. Si fue bloqueada o su invitación fue cancelada, comunícate con la administradora.");
+  }
   return {permiso};
 }
 

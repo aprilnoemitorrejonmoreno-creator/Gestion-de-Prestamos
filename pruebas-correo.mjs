@@ -152,6 +152,27 @@ try {
       shared("/recuperar", req, { accion: "guardar", permiso: err3.data.permiso, password: "OtraPassword3" }),
       e => e.status === 400 && e.data?.requiereCodigo === true,
     );
+
+    // Cuenta existente en Auth pero sin acceso activo en cartera_priv.accesos:
+    // verifyOtp responde 200, la RPC devuelve false -> debe cerrar sesión y devolver 403 claro.
+    calls.length = 0;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).endsWith("/rest/v1/rpc/cartera_permiso_recuperacion")) {
+        calls.push({ u: String(url), method: opts?.method || "POST" });
+        return Response.json(false);
+      }
+      return prevFetch(url, opts);
+    };
+    try {
+      await assert.rejects(
+        shared("/recuperar", req, { accion: "verificar", email: "huerfana@example.com", codigo: "123456" }),
+        e => e.status === 403 && e.message.includes("no tiene acceso activo"),
+      );
+      assert.equal(calls.some(c => c.u.includes("/logout")), true, "debe revocar la sesión si la cuenta no tiene acceso");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   } finally {
     Date.now = realNow;
   }

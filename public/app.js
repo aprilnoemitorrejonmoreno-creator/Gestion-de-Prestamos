@@ -527,7 +527,7 @@ function clearSession() {
 function startupError() {
   if (!document.body.classList.contains("locked")) return;
   main.innerHTML = `<div class="startup" role="alert">
-    ${icon("clock")}<h2>No se pudo abrir Cartera</h2>
+    ${icon("clock")}<h2>No se pudo abrir Préstamos Moralba</h2>
     <p>Comprueba tu conexión y vuelve a intentarlo.</p>
     <div class="actions"><button class="primary" id="retry">Reintentar</button>
     ${sessionStorage.getItem("carteraSession") ? '<button id="exit">Cerrar sesión</button>' : ""}</div></div>`;
@@ -759,7 +759,7 @@ function audit() {
 function render() {
   sessionStorage.setItem("cartera.page",page);
   sessionStorage.setItem("cartera.filter",filter);
-  document.title = pages[page] + " · Cartera";
+  document.title = pages[page] + " · Préstamos Moralba";
   if (q(".identity")) updateIdentity();
   clients = page === "clientes";
   const ps = data.prestamos;
@@ -1534,7 +1534,7 @@ Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.
       if (location.hash.startsWith("#restablecer=")) history.replaceState(null, "", "#recuperar");
       const forgot = location.hash === "#recuperar";
       const landing = !invite && !forgot && !session && location.hash !== "#acceso";
-      document.title = landing ? "Cartera · Préstamos" : forgot || invite ? "Contraseña · Cartera" : "Acceso · Cartera";
+      document.title = landing ? "Préstamos Moralba" : forgot || invite ? "Contraseña · Préstamos Moralba" : "Acceso · Préstamos Moralba";
       document.body.classList.toggle("welcome", landing);
       if (landing) return presentation();
       if (forgot) return requestRecovery();
@@ -2126,7 +2126,7 @@ function confirmLogout() {
       prompt.close();
       if (q("#shade")) drawer(false);
       document.body.classList.add("locked");
-      main.innerHTML = '<div class="startup" role="status"><strong>Cartera</strong><p>Cerrando sesión…</p><div class="startup-track"></div></div>';
+      main.innerHTML = '<div class="startup" role="status"><strong>Préstamos Moralba</strong><p>Cerrando sesión…</p><div class="startup-track"></div></div>';
     });
     logoutReal(finished);
   };

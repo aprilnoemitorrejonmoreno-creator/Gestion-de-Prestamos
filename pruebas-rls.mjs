@@ -102,7 +102,8 @@ await run("select public.cartera_emitir(1,'tres@example.invalid',1,3,repeat('a',
 assert.ok(await temp());
 await run("reset role;update cartera_priv.invitacion set creada=now()-interval '61 minutes';set role service_role");
 assert.equal(await temp(),null);
-await invite("1,'cancelar','tres@example.invalid',1");
+const cancelled = await invite("1,'cancelar','tres@example.invalid',1");
+assert.equal(cancelled.cancelada_id, 3);
 assert.equal(await temp(),null);
 await run("set role authenticated");
 assert.equal(await profile(),false);

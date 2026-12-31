@@ -38,7 +38,16 @@ Deno.serve(async (request) => {
       if (dbError.message === "Correo no disponible") return fail("Ese correo no está disponible para una nueva invitación.");
       return fail("Actualiza el estado antes de continuar.",409);
     }
-    if (accion !== "invitar") return reply(data);
+    if (accion !== "invitar") {
+      if (accion === "cancelar" && typeof data?.cancelada_id === "string") {
+        const { error: deleteError } = await admin.auth.admin.deleteUser(data.cancelada_id);
+        if (deleteError && deleteError.status !== 404) {
+          return fail("Invitación cancelada, pero no se pudo limpiar la cuenta pendiente en Auth. Revisa el estado antes de reintentar.", 409);
+        }
+      }
+      const { cancelada_id: _, ...publicData } = data || {};
+      return reply(publicData);
+    }
     const { data: invited, error: authError } = await admin.auth.admin.generateLink({type:"invite", email});
     const token = invited?.properties?.hashed_token;
     if (authError || !token || invited.user.email?.toLowerCase() !== email) {
