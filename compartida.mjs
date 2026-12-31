@@ -1,3 +1,4 @@
+import { erroresCliente } from "./public/cliente.mjs";
 import { correoValido, errorCorreo, errorAcceso } from "./public/correo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
@@ -6,21 +7,21 @@ import { dueDate, addDays } from "./public/calendario.mjs";
 const secret = process.env.SESSION_KEY
   ? Buffer.from(process.env.SESSION_KEY, "hex")
   : (process.env.VERCEL || process.env.NETLIFY) ? null : randomBytes(32);
-function seal({access_token, refresh_token, expires_at}) {
+function seal({access_token, refresh_token, expires_at}, recovery = false) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", secret, iv);
-  const until = Math.min(expires_at * 1000, Date.now() + 3600000);
-  const body = cipher.update(JSON.stringify({access_token, refresh_token, until}));
+  const until = Math.min(expires_at * 1000, Date.now() + (recovery ? 300000 : 3600000));
+  const body = cipher.update(JSON.stringify({access_token, refresh_token, until, recovery}));
   return Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()]).toString("base64url");
 }
-function unseal(value) {
+function unseal(value, recovery = false) {
   try {
     if (!value || value.length > 7000) return null;
     const buf = Buffer.from(value, "base64url");
     const cipher = createDecipheriv("aes-256-gcm", secret, buf.subarray(0, 12));
     cipher.setAuthTag(buf.subarray(-16));
     const payload = JSON.parse(Buffer.concat([cipher.update(buf.subarray(12,-16)), cipher.final()]).toString());
-    return payload.until > Date.now() ? payload : null;
+    return Boolean(payload.recovery) === recovery && payload.until > Date.now() ? payload : null;
   } catch { return null; }
 }
 function fail(status, message) {
@@ -91,13 +92,65 @@ async function temporaryToken(url, apikey, correo, clave) {
   } catch { return null; }
 }
 
+async function recoveryPermission(client, permiso, consumir) {
+  const {data,error} = await client.rpc("cartera_permiso_recuperacion", {
+    huella_in:createHash("sha256").update(permiso).digest("hex"), consumir
+  });
+  if (error) fail(503,"No se pudo comprobar el permiso de recuperación.");
+  return data === true;
+}
+const invalidCode = "El código es incorrecto o ha vencido. Usa el último código recibido o pulsa Reenviar código.";
+async function recoverAccount(client, body) {
+  if (body.accion === "guardar") {
+    if (typeof body.password !== "string" || Array.from(body.password).length < 8)
+      fail(400, "La contraseña debe tener al menos 8 caracteres");
+    if (/\s/.test(body.password)) fail(400, "La contraseña no admite espacios.");
+    const grant = unseal(body.permiso,true);
+    const expired = "La verificación ha vencido. Solicita un código nuevo.";
+    if (!grant) fail(400, expired);
+    const {error} = await client.auth.setSession(grant);
+    if (error || !await recoveryPermission(client,body.permiso,true)) fail(400, expired);
+    try {
+      const result = await client.auth.updateUser({password:body.password});
+      if (result.error) fail(400, "No se pudo guardar la contraseña. Solicita otro código y elige una contraseña diferente.");
+      return {ok:true};
+    } finally {
+      await client.auth.signOut({scope:"local"});
+    }
+  }
+  if (!correoValido(body.email)) fail(400, errorCorreo);
+  const email = body.email.trim();
+  if (body.accion === "enviar") {
+    const {error} = await client.auth.resetPasswordForEmail(email);
+    if (error?.status === 429) fail(429, "Espera unos minutos antes de solicitar otro código.");
+    if (error && error.code !== "user_not_found")
+      fail(503, "No se pudo enviar el código. Inténtalo más tarde.");
+    return {ok:true};
+  }
+  if (body.accion !== "verificar" || typeof body.codigo !== "string" || !/^\d{6}$/.test(body.codigo))
+    fail(400, "Ingresa los seis dígitos del código.");
+  const {data,error} = await client.auth.verifyOtp({email,token:body.codigo,type:"recovery"});
+  if (error?.status === 429) fail(429, "Demasiados intentos. Vuelve a intentarlo más tarde.");
+  if (error?.status >= 500 || error?.status === 0)
+    fail(503, "No se pudo verificar el código. Vuelve a intentarlo.");
+  if (error || !data.session || !data.user) fail(400, invalidCode);
+  const permiso = seal(data.session,true);
+  if (!await recoveryPermission(client,permiso,false)) fail(400,invalidCode);
+  return {permiso};
+}
+
 export async function shared(path, req, b, cents) {
-  if (path === "/login" && !correoValido(b?.email)) fail(400, errorCorreo);
+  if (path === "/restablecer") fail(410, "Solicita un código desde Recuperar acceso.");
+  if ((path === "/login" || (path === "/invitacion" && b?.temporal)) && !correoValido(b?.email))
+    fail(400, errorCorreo);
+  if (["/login", "/invitacion", "/cambiar-clave"].includes(path) &&
+      [b?.password, b?.actual, b?.temporal].some(value => typeof value === "string" && /\s/.test(value)))
+    fail(400, "La contraseña no admite espacios.");
   if (path === "/invitaciones" && b?.accion === "invitar") {
     if (!correoValido(b.correo)) fail(400, errorCorreo);
     b = { ...b, correo: b.correo.trim() };
   }
-  if (["/invitacion","/restablecer","/cambiar-clave"].includes(path) &&
+  if (["/invitacion","/cambiar-clave"].includes(path) &&
       (typeof b?.password !== "string" || Array.from(b.password).length < 8))
     fail(400, "La contraseña debe tener al menos 8 caracteres");
   const key = req.headers.authorization?.replace(/^Bearer /, "");
@@ -117,18 +170,18 @@ export async function shared(path, req, b, cents) {
       detectSessionInUrl: false,
     },
   });
-  if (["/login", "/restablecer", "/invitacion"].includes(path) && req.method === "POST") {
+  if (path === "/recuperar" && req.method === "POST") return recoverAccount(client, b);
+  if (["/login", "/invitacion"].includes(path) && req.method === "POST") {
     const correo = String(b.email || "").trim().toLowerCase();
-    if (path === "/login" && /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password).trim())) {
-      const valid = await temporaryToken(url,token,correo,String(b.password).trim());
+    if (path === "/login" && /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password))) {
+      const valid = await temporaryToken(url,token,correo,String(b.password));
       if (!valid) fail(401, errorAcceso);
       return { primerIngreso:true };
     }
-    if (path === "/restablecer" || path === "/invitacion") {
-      const invite = path === "/invitacion";
-      if (invite && b.temporal) {
-        if (typeof b.temporal !== "string" || String(b.password).trim() === b.temporal ||
-            /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password).trim()))
+    if (path === "/invitacion") {
+      if (b.temporal) {
+        if (typeof b.temporal !== "string" || String(b.password) === b.temporal ||
+            /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password)))
           fail(400,"Elige una contraseña personal diferente a la temporal.");
         b.token = await temporaryToken(url, token, correo, b.temporal);
         if (!b.token) fail(400,"Contraseña temporal inválida o vencida. Solicita otra.");
@@ -136,10 +189,10 @@ export async function shared(path, req, b, cents) {
       if (typeof b.token !== "string" || !b.token || b.token.length > 512)
         fail(400, "El enlace no es válido. Solicita uno nuevo.");
       const nombre = String(b.nombre || "").trim().replace(/\s+/g, " ");
-      if (invite && (nombre.length < 2 || nombre.length > 80))
+      if (nombre.length < 2 || nombre.length > 80)
         fail(400, "Escribe tu nombre (de 2 a 80 caracteres).");
       const verified = await client.auth.verifyOtp({
-        type: invite ? "invite" : "recovery",
+        type: "invite",
         token_hash: b.token,
       });
       if (verified.error || !verified.data.session)
@@ -147,18 +200,16 @@ export async function shared(path, req, b, cents) {
       try {
         const { error } = await client.auth.updateUser({
           password: b.password,
-          ...(invite ? { data: { nombre } } : {}),
+          data: { nombre },
         });
         if (error)
           fail(
             400,
             "No se pudo cambiar la contraseña. Solicita un enlace nuevo y elige una contraseña diferente.",
           );
-        if (invite) {
-          const result = await client.rpc("cartera_perfil", { nuevo: nombre });
-          if (result.error || !result.data)
-            fail(409, "Contraseña guardada. Inicia sesión para completar el alta o consulta con quien te invitó.");
-        }
+        const result = await client.rpc("cartera_perfil", { nuevo: nombre });
+        if (result.error || !result.data)
+          fail(409, "Contraseña guardada. Inicia sesión para completar el alta o consulta con quien te invitó.");
         return { ok: true };
       } finally {
         await client.auth.signOut({ scope: "local" });
@@ -224,6 +275,18 @@ export async function shared(path, req, b, cents) {
     return snapshot(client);
   }
   if (path === "/invitaciones") {
+    const cambio = ["bloquear","reactivar","eliminar_cuenta"].includes(b.accion);
+    if (cambio && typeof b.usuario !== "string") fail(400, "Selecciona una cuenta.");
+    const {data: accesos, error} = await client.rpc("cartera_gestion_accesos", {
+      operacion: cambio ? b.accion : "estado", destino: cambio ? b.usuario : null
+    });
+    // Conservar las invitaciones existentes hasta aplicar la migración.
+    if (error && error.code !== "PGRST202") {
+      if (error.code === "42501") fail(403, "Solo la administradora puede gestionar accesos.");
+      fail(400, "No se pudo consultar o cambiar el acceso. Actualiza la lista.");
+    }
+    if (cambio && !accesos) fail(409, "El bloqueo de cuentas aún no está habilitado.");
+    if (cambio || (accesos && b.accion === "estado")) return accesos;
     const response = await fetch(url + "/functions/v1/segunda-prestamista", {
       method: "POST",
       headers: { apikey: token, Authorization: "Bearer " + saved.access_token, "Content-Type": "application/json" },
@@ -232,39 +295,49 @@ export async function shared(path, req, b, cents) {
     const result = await response.json();
     if (!response.ok) fail(response.status === 403 ? 400 : response.status,
       result.error || "No se pudo gestionar la invitación.");
+    if (accesos) result.activas = accesos.activas;
     return result;
   }
-  let query;
-  switch (path) {
-    case "/clientes":
-      query = client.from("cartera_clientes").insert({
-        nombre: b.nombre.trim(),
-        documento: b.documento.trim().toUpperCase(),
-        telefono: (b.telefono || "").trim(),
-      });
+  let data, error;
+  const corregir = b.operacion === "editar" || b.operacion === "anular";
+  if (b.operacion && !corregir) fail(400, "Operación no válida.");
+  if (corregir && !["/clientes","/prestamos","/pagos"].includes(path)) fail(400,"Registro no válido.");
+  if (b.operacion === "anular" && path === "/clientes") fail(400, "No se puede anular un cliente.");
+  let campos;
+  if (b.operacion !== "anular") switch (path) {
+    case "/clientes": {
+      const [errorCliente] = Object.values(erroresCliente(b));
+      if (errorCliente) fail(400, errorCliente);
+      campos = {
+        nombre: b.nombre.trim().normalize("NFC"),
+        documento: b.documento.trim(),
+        telefono: (b.telefono ?? "").trim(),
+        correo: b.correo?.trim() || null,
+      };
       break;
+    }
     case "/prestamos":
-      query = client.from("cartera_prestamos").insert({
-        cliente: Number(b.cliente),
+      campos = {
+        ...(corregir ? {} : {cliente: Number(b.cliente)}),
         capital: cents(b.capital),
         tasa: cents(b.tasa, 0),
         inicio: b.inicio,
         primera: b.primera,
         numero: Number(b.numero),
         plan: b.plan,
-      });
+      };
       break;
     case "/pagos":
-      query = client.from("cartera_pagos").insert({
+      campos = {
         prestamo: Number(b.id),
         fecha: b.fecha,
         importe: cents(b.importe),
         repeticion: b.repeticion ?? 0,
         nota: (b.nota || "").trim(),
-      });
+      };
       break;
     case "/ajustes":
-      query = client
+      const query = client
         .from("cartera_ajustes")
         .update({
           ...(b.tasa_inicial === undefined ? {} : { tasa_inicial: cents(b.tasa_inicial, 0) }),
@@ -274,11 +347,27 @@ export async function shared(path, req, b, cents) {
           simbolo: "BOB",
         })
         .eq("id", 1);
+      ({ data, error } = await query.select("id").single());
       break;
     default:
       fail(404, "Ruta desconocida.");
   }
-  const { data, error } = await query.select("id").single();
+  if (corregir) {
+    if (!Number.isInteger(b.registro) || typeof b.motivo !== "string" || !b.motivo.trim())
+      fail(400,"Indica el motivo del cambio.");
+    const result = await client.rpc("cartera_corregir", {
+      tipo:path.slice(1), registro:b.registro, version_in:b.revision ?? 0,
+      anular:b.operacion === "anular", razon:b.motivo.trim(), campos:campos || {}
+    });
+    error = result.error;
+    if (error?.code === "PGRST202") fail(409,"Las correcciones aún no están habilitadas en esta base de datos.");
+    if (error?.code === "42501") fail(403,"No tienes permiso para realizar esta operación.");
+    data = {id:result.data};
+  } else if (campos) {
+    ({data,error} = await client.from("cartera_" + path.slice(1)).insert(campos).select("id").single());
+  }
+  if (error?.code === "23505" && path === "/clientes")
+    fail(409, "Ya existe un cliente con esta cédula de identidad.");
   if (error)
     fail(
       400,

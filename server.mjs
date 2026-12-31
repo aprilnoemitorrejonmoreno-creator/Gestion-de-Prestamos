@@ -14,17 +14,43 @@ createServer(async (req, res) => {
     res.writeHead(403).end();
     return;
   }
+  if (req.method === "GET" && path === "/vista-previa") {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+    const html = readFileSync("public/index.html", "utf8");
+    const meta = key => html.match(new RegExp('<meta property="og:' + key + '" content="([^"]+)"'))?.[1];
+    const origin = new URL(meta("url"));
+    const image = new URL(meta("image"));
+    res.end(`<!doctype html><html lang="es"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Vista previa · Cartera</title>
+      <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+      <style>
+        body{margin:0;min-height:100svh;display:grid;place-items:center;background:#081c30;color:#f0fcfe;font:16px/1.5 system-ui}
+        main{width:min(90%,480px);padding:30px 0}h1{font-size:22px}article{background:#123446;border-radius:18px;overflow:hidden}
+        img{display:block;width:100%}section{padding:18px}p{color:#bed5dc;margin:6px 0 12px}
+        small,a{color:#89eddf}a{display:inline-block;margin-top:18px}
+      </style><main><h1>Vista previa local</h1>
+      <article><img src="${image.pathname}" alt="${meta("image:alt")}">
+      <section><strong>${meta("title")}</strong><p>${meta("description")}</p>
+      <small>${origin.hostname}</small></section></article>
+      <p>Simulación con los datos de la portada. WhatsApp puede mostrarlos de otra forma.</p>
+      <a href="/">Abrir la aplicación local</a></main></html>`);
+    return;
+  }
   if (
     req.method === "GET" &&
-    ["/", "/cartera-social.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/correo.mjs"].includes(path)
+    ["/", "/favicon.svg", "/cartera-social.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs"].includes(path)
   ) {
     res.setHeader(
       "Content-Type",
       {
         "/": "text/html",
+        "/favicon.svg": "image/svg+xml",
         "/cartera-social.png": "image/png",
         "/tema.js": "text/javascript",
         "/app.js": "text/javascript",
+        "/cliente.mjs": "text/javascript",
         "/correo.mjs": "text/javascript",
         "/calendario.mjs": "text/javascript",
         "/style.css": "text/css",

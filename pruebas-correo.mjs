@@ -18,11 +18,17 @@ try {
     await assert.rejects(shared("/invitaciones", {method:"POST", headers:{}},
       {accion:"invitar", correo:valor}), {status:400, message:errorCorreo});
   }
-  for (const path of ["/invitacion", "/restablecer", "/cambiar-clave"]) {
+  for (const path of ["/invitacion", "/recuperar", "/cambiar-clave"]) {
     for (const password of ["", "abcdefg", "1234567", "abc1234", "😀".repeat(7)]) {
-      await assert.rejects(shared(path, { method: "POST", headers: {} }, { password }), {
+      await assert.rejects(shared(path, { method: "POST", headers: {} }, { accion:"guardar", password }), {
         status: 400, message: "La contraseña debe tener al menos 8 caracteres",
       });
+    }
+  }
+  for (const password of [" clave1234", "clave1234 ", "cla ve1234", "clave\t1234", "clave\u00a01234"]) {
+    for (const path of ["/login", "/invitacion", "/recuperar", "/cambiar-clave"]) {
+      await assert.rejects(shared(path, {method:"POST", headers:{}}, {accion:"guardar",email:"ana@example.com", password}),
+        {status:400, message:"La contraseña no admite espacios."});
     }
   }
   assert.equal(solicitudes.length, 0);

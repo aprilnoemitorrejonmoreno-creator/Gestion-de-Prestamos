@@ -1605,7 +1605,11 @@ dialog:has(.kardex) { width:min(1080px,96%); }
 .invite form button { justify-self:start; }
 .identity b { overflow-wrap:anywhere; }
 
-.share-invite { padding:18px; margin:16px 0; border:1px solid var(--edge); border-radius:14px; }
+.invite-key {flex:1 0 100%; min-width:0}
+.key-controls {display:flex;align-items:center;gap:10px;margin-top:6px;flex-wrap:wrap}
+.key-controls .password-entry {flex:1 1 240px;min-width:0;margin:0}
+.key-controls input {min-width:0;margin:0}
+@media(max-width:500px){.key-controls > button {width:100%}}
 
 :is(#email-error,#password-error):not(:empty) {
   margin-top: 7px;
@@ -1811,10 +1815,83 @@ body:not(.locked) .invite input[aria-invalid="true"] {
 
 .password-entry {position:relative;margin-top:6px;color:var(--mute)}
 .password-entry input {display:block;width:100%;padding-right:52px;min-height:48px;font-size:16px}
-body dialog .password-entry button.password-toggle {
+body :is(dialog,.invite-key) .password-entry button.password-toggle {
   position:absolute;right:0;top:50%;transform:translateY(-50%);
   width:44px;border:0;color:var(--mute);background:transparent;
 }
-body dialog .password-entry button.password-toggle:is(:hover,:focus-visible) {
+body :is(dialog,.invite-key) .password-entry button.password-toggle:is(:hover,:focus-visible) {
   background:color-mix(in srgb,var(--action) 10%,transparent);color:var(--action)
 }
+
+.space-notice:empty {display:none}
+.space-notice {margin-top:6px;font-size:14px;font-weight:400;line-height:1.4;color:#a32e23}
+[data-theme=dark] .space-notice {color:#ffb5ac}
+
+/* Onda de confirmación contenida en el botón. */
+.logout-confirm [value="accept"] {position:relative;overflow:hidden;isolation:isolate}
+.logout-confirm [value="accept"]:disabled {opacity:1;cursor:wait}
+.logout-confirm [value="accept"] span {position:relative;z-index:1}
+.logout-ripple {
+  position:absolute;
+  pointer-events:none;
+  border-radius:50%;
+  color:#bffff7;
+  background:radial-gradient(circle closest-side,
+    color-mix(in srgb,currentColor 14%,transparent) 2%,
+    color-mix(in srgb,currentColor 9%,transparent) 72%,
+    color-mix(in srgb,currentColor 22%,transparent) 94%,
+    transparent 100%);
+}
+[data-theme=dark] .logout-ripple {color:#044c58}
+
+#access-help {overflow-wrap:anywhere}
+.entry:has(#otp) {padding:0}
+.entry #otp {text-align:center;letter-spacing:.34em;text-indent:.34em;font:600 26px/1.4 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.recovery-options {display:flex;justify-content:space-between;gap:6px 14px;flex-wrap:wrap}
+.recovery-options button,.login button.return-login {
+  border:0;background:none;color:var(--accent);padding:7px 0;font-size:14px;font-weight:600;
+}
+.recovery-options button:enabled:hover,.login button.return-login:hover {text-decoration:underline}
+.login [role=status]:empty {display:none}
+.login [role=status] {color:var(--accent)}
+
+.client-field {min-width:0}
+.client-field input {display:block;margin-top:6px;width:100%;font-size:16px}
+.client-field small:not(:empty) {display:block;margin-top:6px;color:#a32e23;line-height:1.4}
+[data-theme=dark] .client-field small {color:#ffb5ac}
+.client-email {overflow-wrap:anywhere}
+.client-field button.link {font-size:13px;margin-top:6px}
+.client-field button[hidden] {display:none}
+.date-field { position:relative; min-width:0 }
+.date-field label input { padding-right:46px; font-variant-numeric:tabular-nums }
+.date-picker {
+  position:absolute; right:2px; bottom:2px; width:40px; height:40px;
+  display:grid; place-items:center; border-radius:8px; overflow:hidden;
+}
+.date-picker:hover { background:rgb(12 165 159 / 12%) }
+.date-picker:focus-within { outline:2px solid currentColor; outline-offset:-3px }
+.date-picker input[type=date] {
+  position:absolute; inset:0; opacity:0; width:100%; height:100%;
+  min-width:0; padding:0; margin:0; cursor:pointer;
+}
+.date-picker input::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; cursor:pointer }
+.client-search {position:relative;min-width:0}
+#client-options {
+  position:absolute;inset:calc(100% + 5px) 0 auto;z-index:5;
+  max-height:min(240px,35vh);overflow:auto;overscroll-behavior:contain;
+  background:var(--surface,#fff);color:var(--ink);border:1px solid var(--edge);
+  border-radius:12px;box-shadow:0 10px 24px #061d3226;font-size:14px;
+}
+#client-options > div {padding:13px 15px;overflow-wrap:anywhere}
+#client-options [role=option] {cursor:pointer}
+#client-options [role=option]:is(:hover,[aria-selected=true]) {background:color-mix(in srgb,var(--brand) 16%,transparent)}
+.invite .account-controls {align-items:center;font-size:14px}
+
+.correction-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+dialog > .correction-actions {margin:14px 0}
+.correction-actions button {font-size:14px;min-height:38px;padding:7px 12px}
+:is(.correction-actions .void-action,.account-controls .remove-access) {color:#ad3027;border-color:#dba29e}
+[data-theme=dark] :is(.correction-actions .void-action,.account-controls .remove-access) {color:#ffb6b0;border-color:#944e51}
+body:not(.locked) dialog button.primary.void-confirm {background:#a72824;color:#fff;border-color:#a72824}
+body:not(.locked) dialog button.primary.void-confirm:hover {background:#861c19}
+#balance-preview {background:color-mix(in srgb,var(--brand) 10%,transparent);padding:12px;border-radius:10px;font-weight:600}

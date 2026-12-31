@@ -1,7 +1,7 @@
 import handler from "../../api/index.mjs";
 
 export const config = {
-  path: ["/login", "/logout", "/datos", "/invitacion", "/restablecer",
+  path: ["/login", "/logout", "/datos", "/invitacion", "/restablecer", "/recuperar",
     "/cambiar-clave", "/perfil", "/invitaciones", "/clientes", "/prestamos", "/pagos", "/ajustes"],
 };
 

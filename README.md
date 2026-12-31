@@ -37,4 +37,6 @@ Publica public/ y netlify/functions según netlify.toml. Configura SUPABASE_URL,
 
 En Supabase Auth desactiva las altas públicas. Las invitaciones se generan en el servidor sin enviar mensajes de correo. No compartas claves administrativas ni las introduzcas en la aplicación.
 
-Para recuperar una cuenta ya habilitada, verifica la identidad de la titular y ejecuta admin/enlace.ps1 con -Tipo recovery en la PC administradora. No uses el generador local para altas nuevas.
+Para recuperar una cuenta, abre `/#recuperar`. En Supabase, entra en Authentication → Emails → Templates → Reset password y reemplaza el cuerpo completo por el contenido de `supabase/templates/recovery.html`. Guarda los cambios. En Authentication → Sign In / Providers → Email revisa que Email OTP Length sea 6. La configuración local no actualiza la plantilla alojada. Solicita un nuevo correo después de guardarla.
+
+El servidor pide un código nuevo con resetPasswordForEmail y comprueba los seis dígitos con verifyOtp de tipo recovery. El permiso para cambiar la contraseña caduca en cinco minutos. Se cifra en el servidor y Supabase comprueba su huella una sola vez, incluso si Netlify cambia de instancia.

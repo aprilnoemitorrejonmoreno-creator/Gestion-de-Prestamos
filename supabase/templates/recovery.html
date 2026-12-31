@@ -1,7 +1,10 @@
 <!doctype html>
-<html lang="es"><body>
-<h2>Restablecer tu contraseña de Cartera</h2>
-<p>Para elegir una contraseña nueva, abre el siguiente enlace de un solo uso.</p>
-<p><a href="{{ .SiteURL }}/#restablecer={{ .TokenHash }}">Crear nueva contraseña</a></p>
-<p>Si no solicitaste este cambio, puedes ignorar el mensaje.</p>
-</body></html>
+<html lang="es"><body style="background:#eef6f7;font:16px/1.5 Arial,sans-serif;color:#0a263c;padding:24px">
+<div style="max-width:440px;margin:auto;padding:28px;border-radius:18px;background:white">
+<strong style="color:#006d70;font-size:22px">Cartera</strong>
+<h2>Recupera tu acceso</h2>
+<p>Ingresa este código en la pantalla de recuperación para crear una nueva contraseña.</p>
+<p style="background:#0a2c43;color:#90f1e5;text-align:center;letter-spacing:6px;font-size:30px;font-weight:bold;padding:16px;border-radius:12px">{{ .Token }}</p>
+<p>Es de un solo uso. No lo compartas con nadie.</p>
+<p>Si no lo solicitaste, ignora este correo. Tu contraseña seguirá igual.</p>
+</div></body></html>
