@@ -102,7 +102,7 @@ async function recoveryPermission(client, permiso, consumir) {
 }
 const invalidCode = "El código es incorrecto o ha vencido. Usa el último código recibido o pulsa Reenviar código.";
 const samePasswordMessage = "La nueva contraseña no puede ser igual a tu contraseña actual. Ingresa una contraseña diferente.";
-async function recoverAccount(client, body) {
+async function recoverAccount(client, body, nonJsonStatus = () => null) {
   if (body.accion === "guardar") {
     if (typeof body.password !== "string" || Array.from(body.password).length < 8)
       fail(400, "La contraseña debe tener al menos 8 caracteres");
@@ -147,6 +147,8 @@ async function recoverAccount(client, body) {
   if (body.accion !== "verificar" || typeof body.codigo !== "string" || !/^[0-9]{6}$/.test(body.codigo))
     fail(400, "Ingresa los seis dígitos del código.");
   const {data,error} = await client.auth.verifyOtp({email,token:body.codigo,type:"recovery"});
+  if (error?.name === "AuthUnknownError")
+    fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${nonJsonStatus() || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
   if (error?.status === 429) fail(429, "Demasiados intentos. Vuelve a intentarlo más tarde.");
   if (error?.status >= 500 || error?.status === 0)
     fail(503, "No se pudo verificar el código. Vuelve a intentarlo.");
@@ -183,14 +185,37 @@ export async function shared(path, req, b, cents) {
     !/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url)
   )
     fail(503, "La aplicación no está disponible en este momento. Inténtalo más tarde.");
+  let lastNonJsonStatus = null;
   const client = createClient(url, token, {
+    global: {
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (!response.ok) {
+          const contentType = response.headers.get("content-type") || "";
+          if (!contentType.includes("application/json")) {
+            lastNonJsonStatus = response.status;
+            const target = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || "";
+            let pathName = "";
+            try { pathName = new URL(target).pathname; } catch {}
+            console.error("supabase_non_json", {
+              status: response.status,
+              contentType,
+              cfRay: response.headers.get("cf-ray"),
+              server: response.headers.get("server"),
+              path: pathName,
+            });
+          }
+        }
+        return response;
+      },
+    },
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   });
-  if (path === "/recuperar" && req.method === "POST") return recoverAccount(client, b);
+  if (path === "/recuperar" && req.method === "POST") return recoverAccount(client, b, () => lastNonJsonStatus);
   if (["/login", "/invitacion"].includes(path) && req.method === "POST") {
     const correo = String(b.email || "").trim().toLowerCase();
     if (path === "/login" && /^TMP-[A-Za-z0-9_-]{22}$/.test(String(b.password))) {
@@ -240,6 +265,8 @@ export async function shared(path, req, b, cents) {
       password: String(b.password),
     });
     if (error) {
+      if (error.name === "AuthUnknownError")
+        fail(503, `El servicio de autenticación rechazó temporalmente la solicitud (HTTP ${lastNonJsonStatus || "desconocido"}). Vuelve a intentarlo en unos segundos.`);
       if (error.status === 429)
         fail(429, "Demasiados intentos de acceso. Espera unos minutos e inténtalo de nuevo.");
       if (error.name === "AuthRetryableFetchError" || error.status === 0 || error.status >= 500) {

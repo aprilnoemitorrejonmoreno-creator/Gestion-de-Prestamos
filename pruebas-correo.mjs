@@ -51,6 +51,12 @@ try {
     await assert.rejects(login("ana@example.com"), { status: 429 });
     globalThis.fetch = async () => Response.json({ message: "Bad Gateway" }, { status: 502 });
     await assert.rejects(login("ana@example.com"), { status: 503 });
+    globalThis.fetch = async () => new Response("<html>Blocked</html>", { status: 403, headers: { "content-type": "text/html" } });
+    await assert.rejects(login("ana@example.com"), e => e.status === 503 && e.message.includes("HTTP 403"));
+    await assert.rejects(
+      shared("/recuperar", { method: "POST", headers: {} }, { accion: "verificar", email: "ana@example.com", codigo: "123456" }),
+      e => e.status === 503 && e.message.includes("HTTP 403"),
+    );
   } finally {
     globalThis.fetch = prevLoginFetch;
   }
