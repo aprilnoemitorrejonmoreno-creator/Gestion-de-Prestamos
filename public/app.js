@@ -402,12 +402,18 @@ function totals(loans, overview = false) {
     key2,
     v2,
     highlight = false,
-  ) => `<div class="portion"><small>${label}${overview ? icon(highlight ? "pagos" : label === "Total acordado" ? "inicio" : "clock") : ""}</small><b>${money(value)}</b>
+  ) => `<div class="portion"><small>${label}${overview ? icon(highlight ? "pagos" : label === "Capital prestado" ? "inicio" : "clock") : ""}</small><b>${money(value)}</b>
  <div class="parts"><span>${key1}<strong>${money(v1)}</strong></span><span class="${highlight ? "earned" : ""}">${key2}<strong>${money(v2)}</strong></span></div></div>`;
-  return `<div class="${overview ? "summary" : "balances"}">
+  if (overview) return `<div class="summary">
+    ${column("Por cobrar", total-paid,"Capital pendiente",capital-recovered,"Intereses pendientes",total-capital-earned)}
+    ${column("Cobrado",paid,"Capital recuperado",recovered,"Intereses cobrados",earned,true)}
+    ${column("Capital prestado",capital,"Intereses acordados",total-capital,"Total acordado",total)}
+    <div class="breakdown">${methods[data.ajustes.metodo]} · Desglose estimado. Los intereses cobrados son ingresos antes de gastos.</div>
+  </div>`;
+  return `<div class="balances">
  ${column("Total acordado", total, "Capital prestado", capital, "Intereses pactados", total - capital)}
- ${column(overview ? "Total cobrado" : "− Pagado", paid, "Capital recuperado", recovered, "Intereses cobrados", earned, true)}
- ${column(overview ? "Saldo por cobrar" : "= Por pagar", total - paid, "Capital pendiente", capital - recovered, "Intereses pendientes", total - capital - earned)}
+ ${column("− Pagado", paid, "Capital recuperado", recovered, "Intereses cobrados", earned, true)}
+ ${column("= Por pagar", total - paid, "Capital pendiente", capital - recovered, "Intereses pendientes", total - capital - earned)}
  <div class="breakdown">${methods[data?.ajustes?.metodo || "proporcional"]} · Desglose estimado. Los intereses cobrados son ingresos antes de gastos.</div>
  </div>`;
 }
@@ -425,24 +431,24 @@ function profile(c) {
   const payments = loans
     .flatMap(splitPayments)
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
-  modal(
-    esc(c.nombre),
-    `${btn("editar-cliente","Editar cliente",c.id)}<p>Cédula de identidad ${esc(c.documento)} · Teléfono ${esc(c.telefono) || "sin registrar"}</p>
-    ${c.correo ? `<p class="client-email">Correo electrónico · ${esc(c.correo)}</p>` : ""}
- ${totals(loans)}
- <div class="actions">${btn("libro", "Kardex del cliente", c.id)}</div>
- <div class="row"><h3>Préstamos (${loans.length})</h3>${btn("crear", "+ Nuevo préstamo", c.id, "primary")}</div>
- ${
-   loans
-     .map(
-       (
-         p,
-       ) => `<article><div class="row"><b>#${p.id} · ${date(p.inicio)} · Total ${money(agreed(p))}</b>${badge(p)}</div>
- <p>${plan(p)} · Pagado ${money(p.abonado)} · Falta ${money(p.saldo)}</p>
- <div class="actions">${btn("ver", "Ver detalle", p.id)}${p.saldo ? btn("pagar", "Registrar pago", p.id) : ""}</div></article>`,
-     )
-     .join("") || "<p>Sin préstamos registrados.</p>"
- }
+  const active = loans.filter(p=>p.saldo);
+  const settled = loans.filter(p=>!p.saldo);
+  const loanRow = p => `<article class="client-loan">
+    <div class="row"><b>Préstamo #${p.id} · ${date(p.inicio)}</b>${badge(p)}</div>
+    <small>${plan(p)}${p.saldo ? " · Vence " + date(p.cuotas.find(x=>x.saldo).fecha) : ""}</small>
+    <div class="client-metrics"><span>Total acordado<b>${money(agreed(p))}</b></span>
+      <span>Pagado<b>${money(p.abonado)}</b></span><span>Saldo<b>${money(p.saldo)}</b></span></div>
+    <div class="actions">${btn("ver","Ver detalle",p.id)}${p.saldo ? btn("pagar","Registrar pago",p.id,"primary") : ""}</div></article>`;
+  modal(esc(c.nombre), `<div class="client-info">
+    <div>CI ${esc(c.documento)} · ${esc(c.telefono) || "Sin teléfono"}
+    ${c.correo ? `<small>${esc(c.correo)}</small>` : ""}</div>${btn("editar-cliente","Editar cliente",c.id,"link")}</div>
+    <div class="client-metrics client-balance"><span>Saldo pendiente<b>${money(sum(loans,"saldo"))}</b></span>
+    <span>Total pagado<b>${money(sum(loans,"abonado"))}</b></span><span>Préstamos activos<b>${active.length}</b></span></div>
+    ${loans.length ? `<details class="client-breakdown"><summary>Desglose de capital e intereses</summary>${totals(loans)}</details>` : ""}
+    <div class="actions">${btn("crear","+ Nuevo préstamo",c.id,"primary")}${btn("libro","Kardex del cliente",c.id)}</div>
+    <h3>Préstamos activos (${active.length})</h3>
+    ${active.map(loanRow).join("") || "<p>Sin préstamos activos.</p>"}
+    ${settled.length ? `<details class="client-breakdown"><summary>Préstamos pagados (${settled.length})</summary>${settled.map(loanRow).join("")}</details>` : ""}
  <h3>Historial de pagos</h3>${
    payments.length
      ? table(
@@ -576,6 +582,7 @@ function drawer(open) {
 function navigate(key) {
   drawer(false);
   page = key;
+  dueGroup = "";
   filter = "Todos";
   term = "";
   render();
@@ -592,14 +599,65 @@ function payments() {
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
 }
 const person = (c) => btn("ficha", esc(c.nombre), c.id, "link");
+function monthlyCollections(receipts) {
+  const [year,month] = data.hoy.split("-").map(Number);
+  const buckets = new Map();
+  for (let i=5; i>=0; i--) {
+    const key = new Date(Date.UTC(year,month-1-i,1)).toISOString().slice(0,7);
+    buckets.set(key,0);
+  }
+  for (const x of receipts) {
+    const key = x.fecha.slice(0,7);
+    if (buckets.has(key)) buckets.set(key,buckets.get(key)+x.importe);
+  }
+  const peak = Math.max(1,...buckets.values());
+  const total = [...buckets.values()].reduce((n,x)=>n+x,0);
+  const labels = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+  return `<section class="panel collection-chart">
+    <div class="heading row"><div><h2>Cobros por mes</h2><small>Últimos 6 meses</small></div><b>${money(total)}</b></div>
+    <ul>${[...buckets].map(([key,amount])=>`<li><time datetime="${key}">${labels[Number(key.slice(5))-1]} ${key.slice(0,4)}</time>
+      <svg aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none"><rect width="${100*amount/peak}" height="10"/></svg>
+      <strong>${money(amount)}</strong></li>`).join("")}</ul>
+    ${total ? "" : "<p>Sin pagos registrados en este período.</p>"}</section>`;
+}
+
+function installmentState(x) {
+  if (!x.saldo) return "Pagada";
+  if ((x.limite ?? x.fecha)<data.hoy) return "Atrasada";
+  if (x.fecha<data.hoy) return "En tolerancia";
+  return x.saldo<x.importe ? "Parcial" : "Pendiente";
+}
+function installmentBadge(x) {
+  const state = installmentState(x);
+  const color = !x.saldo ? "Pagado" : state==="Atrasada" ? "Atrasado" : "Activo";
+  return `<span class="badge ${color}">${state}</span>`;
+}
+
+let dueGroup = "";
+function duePanel() {
+  const groups = {Próximas:[],Atrasadas:[],Pagadas:[]};
+  for (const p of data.prestamos) p.cuotas.forEach((x,i)=>{
+    const group = !x.saldo ? "Pagadas" : installmentState(x)==="Atrasada" ? "Atrasadas" : "Próximas";
+    groups[group].push({p,x,i});
+  });
+  if (!dueGroup) dueGroup = groups.Atrasadas.length ? "Atrasadas" : "Próximas";
+  const items = groups[dueGroup].sort((a,b)=>a.x.fecha.localeCompare(b.x.fecha));
+  if (dueGroup==="Pagadas") items.reverse();
+  const empty = {Próximas:"No hay cuotas próximas ni en tolerancia.",Atrasadas:"No hay cuotas atrasadas.",Pagadas:"Todavía no hay cuotas pagadas."};
+  return `<div class="heading row"><h2>Vencimientos</h2>${btn("inicio","Ver préstamos "+icon("arrow"),"","link")}</div>
+    <div class="due-tabs" role="group" aria-label="Estado de las cuotas">${Object.entries(groups).map(([name,rows])=>
+      `<button type="button" aria-pressed="${name===dueGroup}" data-due="${name}">${name} <span>${rows.length}</span></button>`).join("")}</div>
+    <div class="due-list" aria-live="polite">${items.map(({p,x,i})=>
+      `<button class="movement" data-a="ver" data-id="${p.id}">
+        <span>${esc(client(p.cliente).nombre)}<small>#${p.id} · Cuota ${i+1} · ${!x.saldo?"Vencimiento":x.fecha<data.hoy?"Venció":"Vence"} ${x.fecha===data.hoy?"hoy":date(x.fecha)}</small></span>
+        <span><b>${money(x.saldo||x.importe)}</b>${installmentBadge(x)}</span></button>`
+    ).join("") || `<div class="compact-empty">${icon("clock")}${empty[dueGroup]}</div>`}</div>`;
+}
+
 function dashboard() {
   const ps = data.prestamos;
-  const due = ps
-    .filter((p) => p.saldo)
-    .map((p) => ({ p, x: p.cuotas.find((c) => c.saldo) }))
-    .sort((a, b) => a.x.fecha.localeCompare(b.x.fecha));
   const panel = (label, key, body) =>
-    `<section class="panel"><div class="row heading"><h2>${label}</h2>${btn(key, (label === "Cuotas por cobrar" ? "Ver préstamos" : "Ver todos") + " " + icon("arrow"), "", "link")}</div>${body}</section>`;
+    `<section class="panel"><div class="row heading"><h2>${label}</h2>${btn(key, "Ver todos" + " " + icon("arrow"), "", "link")}</div>${body}</section>`;
   const recent = ps.length
     ? table(
         "Cliente|Entrega|Capital|Saldo|Estado|",
@@ -621,24 +679,12 @@ function dashboard() {
           ? btn("crear", "Crear préstamo")
           : btn("nuevo", "Registrar cliente"),
       );
-  const pending = due.length
-    ? due
-        .slice(0, 5)
-        .map(
-          ({ p, x }) =>
-            `<button class="movement" data-a="ver" data-id="${p.id}"><span class="avatar ${p.vencido ? "late" : ""}">${icon("clock")}</span><span>${esc(client(p.cliente).nombre)}<small>${p.vencido ? "Atrasado · " : ""}${date(x.fecha)}</small></span><b>${money(x.saldo)}</b></button>`,
-        )
-        .join("")
-    : blank(
-        "Sin cuotas pendientes",
-        "Aquí verás el próximo pago de cada préstamo.",
-      );
-  const latest = payments().slice(0, 5);
-  return (
-    totals(ps, true) +
-    panel("Préstamos recientes", "inicio", recent) +
-    `<div class="duo">${panel("Cuotas por cobrar", "inicio", pending)}${panel("Últimos pagos", "pagos", latest.length ? latest.map((x) => `<button class="movement" data-a="ver" data-id="${x.prestamo}"><span class="avatar">${icon("pagos")}</span><span>${esc(x.c.nombre)}<small>${date(x.fecha)} · #${x.prestamo}</small></span><b>${money(x.importe)}</b></button>`).join("") : blank("Sin pagos", "Aquí aparecerán los abonos registrados."))}</div>`
-  );
+  const receipts = payments();
+  const latest = receipts.slice(0,5).map(x=>`<button class="movement" data-a="ver" data-id="${x.prestamo}"><span class="avatar">${icon("pagos")}</span><span>${esc(x.c.nombre)}<small>${date(x.fecha)} · #${x.prestamo}</small></span><b>${money(x.importe)}</b></button>`).join("");
+  return totals(ps,true) + `<div class="duo overview-panels">
+    <section class="panel deadlines">${duePanel()}</section>${monthlyCollections(receipts)}
+  </div><div class="overview-history">${panel("Préstamos recientes","inicio",recent)}
+    ${panel("Últimos pagos","pagos",latest || '<div class="compact-empty">Aquí verás los últimos abonos registrados.</div>')}</div>`;
 }
 function activityLabel(table) {
   const label = table.replace("cartera_", "");
@@ -663,20 +709,48 @@ function changeSummary(info) {
     Object.entries(info.cambios || {}).map(([key,[old,next]]) =>
       `<small class="note">${esc(labels[key] || key)}: ${value(key,old)} → ${value(key,next)}</small>`).join("");
 }
+const auditFilters = {cliente:"", prestamo:"", accion:"", tipo:""};
 function audit() {
-  const rows = (data.actividad || []).map((x) => [
-    stamp(x.momento, true, true),
-    x.usuario
-      ? esc(x.usuario)
-      : x.puesto
-        ? "Prestamista " + x.puesto
-        : "Administración",
-    x.correccion ? (x.correccion.anulado ? "Anulación" : "Edición") : { INSERT: "Registro", UPDATE: "Actualización", DELETE: "Baja" }[x.accion] ||
-      "Cambio",
-    esc(activityLabel(x.tabla)) +
-      (x.registro ? " #" + esc(x.registro) : "") + changeSummary(x.correccion),
-  ]);
-  return `<section class="panel"><div class="heading"><h2>Actividad reciente</h2><p>Últimos 100 cambios · Hora de Bolivia</p></div>${rows.length ? table("Fecha y hora|Responsable|Acción|Registro", rows) : blank("Sin actividad registrada", "Los cambios de la cartera aparecerán aquí.")}</section>`;
+  const loans = new Map(data.prestamos.map(p=>[String(p.id),p]));
+  const receipts = new Map();
+  for (const p of loans.values()) for (const x of p.pagos) receipts.set(String(x.id),p);
+  const types = {cartera_clientes:"Cliente",cartera_prestamos:"Préstamo",cartera_pagos:"Pago",
+    cartera_ajustes:"Parámetros",cartera_invitaciones:"Invitación",accesos:"Acceso"};
+  const rows = (data.actividad || []).map(x=>{
+    const id = String(x.registro || "");
+    const loanId = x.tabla==="cartera_prestamos" ? id :
+      x.tabla==="cartera_pagos" ? String(receipts.get(id)?.id ?? "") : "";
+    const clientId = x.tabla==="cartera_clientes" ? id : String(loans.get(loanId)?.cliente ?? "");
+    const action = x.correccion ? (x.correccion.anulado ? "Anulación" : "Edición") :
+      ({INSERT:"Registro",UPDATE:"Actualización",DELETE:"Baja"}[x.accion] || "Cambio");
+    return {x,cliente:clientId,prestamo:loanId,accion:action,tipo:types[x.tabla] || activityLabel(x.tabla)};
+  });
+  const clientsById = new Map(data.clientes.map(c=>[String(c.id),c]));
+  const filters = Object.entries({cliente:"Cliente",prestamo:"Préstamo",tipo:"Movimiento",accion:"Acción"}).map(([key,label])=>{
+    const values = [...new Set(rows.map(r=>r[key]).filter(Boolean))];
+    if (!values.includes(auditFilters[key])) auditFilters[key]="";
+    const options = values.map(v=>{
+      const c = clientsById.get(v);
+      const text = key==="cliente" && c ? c.nombre+" · "+c.documento : key==="prestamo" ? "#"+v : v;
+      return `<option value="${esc(v)}" ${auditFilters[key]===v?"selected":""}>${esc(text)}</option>`;
+    });
+    return `<label>${label}<select name="${key}" ${values.length?"":"disabled"}><option value="">${key==="accion"?"Todas":"Todos"}</option>${options.join("")}</select></label>`;
+  });
+  const filtered = rows.filter(r=>Object.entries(auditFilters).every(([k,v])=>!v || r[k]===v));
+  const feed = filtered.map(({x,cliente,prestamo,accion,tipo})=>{
+    const c = clientsById.get(cliente);
+    const who = x.usuario || (x.puesto ? "Prestamista "+x.puesto : "Administración");
+    const related = [tipo+(x.registro?" #"+x.registro:""),x.tabla==="cartera_pagos" && prestamo ? "Préstamo #"+prestamo : "", c?.nombre].filter(Boolean);
+    return `<li><span class="avatar">${icon(({Cliente:"clientes",Pago:"pagos",Préstamo:"inicio",Acceso:"perfil"})[tipo] || "auditoria")}</span>
+      <div><b>${esc(related.join(" · "))}</b><small>${esc(who)} · ${stamp(x.momento,true,true)}</small>
+      ${changeSummary(x.correccion)}</div><span class="badge ${accion==="Anulación" || accion==="Baja" ? "Atrasado":"Activo"}">${accion}</span></li>`;
+  }).join("");
+  return `<section class="panel audit-panel"><div class="heading row"><div><h2>Actividad reciente</h2>
+    <small>Últimos 100 cambios · Hora de Bolivia</small></div>
+    ${rows.length ? btn("reset-audit","Limpiar filtros","","link"):""}</div>
+    ${rows.length ? `<div class="audit-filters">${filters.join("")}</div>` : ""}
+    ${feed ? `<ol class="activity-feed">${feed}</ol>` : rows.length ? blank("Sin coincidencias","Prueba con otros filtros.") :
+      blank("Sin actividad registrada","Los cambios de la cartera aparecerán aquí.")}</section>`;
 }
 function render() {
   sessionStorage.setItem("cartera.page",page);
@@ -692,8 +766,9 @@ function render() {
   });
   const actions = {
     resumen:
-      btn("nuevo", "+ Nuevo cliente") +
-      btn("crear", "+ Nuevo préstamo", "", "primary"),
+      btn("nuevo",icon("clientes")+" Agregar cliente") +
+      btn("elegir",icon("pagos")+" Registrar pago") +
+      btn("crear","+ Nuevo préstamo","","primary"),
     inicio: btn("crear", "+ Nuevo préstamo", "", "primary"),
     clientes: btn("nuevo", "+ Nuevo cliente", "", "primary"),
     pagos: ps.some((p) => p.saldo)
@@ -710,9 +785,18 @@ function render() {
     ajustes: "Configura las condiciones de pago.",
     perfil: "Administra tus datos y la seguridad de tu cuenta."
   };
+  main.dataset.view = page;
   main.innerHTML = `<div class="row title"><div class="page-id"><span>${icon(page)}</span><div><h1>${pages[page]}</h1><p>${subtitles[page]}</p></div></div><div class="actions">${actions[page] || ""}</div></div>`;
   if (page === "resumen") {
     main.insertAdjacentHTML("beforeend", dashboard());
+    const deadlines = q(".deadlines");
+    deadlines.onclick = event => {
+      const tab = event.target.closest("[data-due]");
+      if (!tab) return;
+      dueGroup = tab.dataset.due;
+      deadlines.innerHTML = duePanel();
+      deadlines.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    };
     return;
   }
   if (page === "invitaciones") return invitationPanel();
@@ -728,6 +812,13 @@ function render() {
   }
   if (page === "auditoria") {
     main.insertAdjacentHTML("beforeend", audit());
+    main.querySelectorAll(".audit-filters select").forEach(select=>{
+      select.onchange = () => {
+        auditFilters[select.name] = select.value;
+        render();
+        main.querySelector(`.audit-filters [name="${select.name}"]`).focus({preventScroll:true});
+      };
+    });
     return;
   }
   main.insertAdjacentHTML(
@@ -776,7 +867,7 @@ function list() {
     ? data.clientes.filter(match).map((c) => {
         const loans = ps.filter((p) => p.cliente === c.id);
         return [
-          esc(c.nombre),
+          person(c) + (loans.length ? `<span class="client-status">${badge(loans.find(p=>p.vencido) || loans.find(p=>p.saldo) || loans[0])}</span>` : ""),
           esc(c.documento),
           esc(c.telefono) || "—",
           loans.length,
@@ -796,7 +887,7 @@ function list() {
             `${money(agreed(p))}<small>Capital ${money(p.capital)}</small>`,
             money(p.abonado),
             money(p.saldo),
-            date(p.cuotas.find((x) => x.saldo)?.fecha),
+            p.saldo ? date(p.cuotas.find(x=>x.saldo).fecha) : "Saldado",
             badge(p),
             btn("ver", "Ver detalle", p.id),
           ];
@@ -971,15 +1062,7 @@ function detail(p) {
      date(x.fecha),
      money(x.importe),
      money(x.saldo),
-     !x.saldo
-       ? "Pagada"
-       : (x.limite ?? x.fecha) < data.hoy
-         ? "Atrasada"
-         : x.fecha < data.hoy
-           ? "En tolerancia"
-           : x.saldo < x.importe
-             ? "Parcial"
-             : "Pendiente",
+     installmentBadge(x),
    ]),
  )}`,
   );
@@ -1045,6 +1128,69 @@ function dateField(picker) {
       : picker.validity.rangeUnderflow ? "La fecha mínima es " + date(picker.min) + "." : "");
   };
 }
+function loanSteps(f) {
+  const names = ["Cliente","Condiciones","Cronograma","Revisión"];
+  const pages = [...f.querySelectorAll(".loan-section")];
+  const submit = f.querySelector('[type=submit]');
+  const nav = document.createElement("div");
+  nav.className = "step-actions wide";
+  nav.innerHTML = '<button type="button">Atrás</button><button type="button" class="primary">Continuar</button>';
+  const [back,next] = nav.children;
+  nav.append(submit);
+  submit.textContent = "Guardar préstamo";
+  f.append(nav);
+  const steps = document.createElement("ol");
+  steps.className = "step-index wide";
+  steps.setAttribute("aria-label","Pasos para registrar el préstamo");
+  steps.innerHTML = names.map((name,i)=>`<li><span>${i+1}</span>${name}</li>`).join("");
+  f.prepend(steps);
+  let step = 0;
+  function show(index) {
+    step = index;
+    pages.forEach((section,i)=>{
+      section.hidden = i!==step;
+      steps.children[i].setAttribute("aria-current",i===step?"step":"false");
+      steps.children[i].classList.toggle("complete",i<step);
+    });
+    back.hidden = step===0;
+    next.hidden = step===3;
+    submit.hidden = step!==3;
+    q("#total").hidden = step===0;
+    if (step===3) {
+      const c = client(Number(f.cliente.value));
+      const summary = [["Cliente",c.nombre+" · "+c.documento],["Entrega",date(f.inicio.value)],
+        ["Interés acordado",f.tasa.value+" %"],["Forma de pago",f.plan.selectedOptions[0].textContent],
+        ...(f.plan.value==="single" ? [["Vencimiento",date(f.primera.value)]] :
+          [["Primera cuota",date(f.primera.value)],["Última cuota",date(dueDate(f.primera.value,Number(f.numero.value)-1,f.plan.value))]])];
+      f.querySelector(".loan-review").innerHTML = summary.map(([name,value])=>
+        `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("");
+    }
+    dlg.scrollTop = 0;
+    pages[step].querySelector("h3").focus({preventScroll:true});
+  }
+  back.onclick = () => show(step-1);
+  next.onclick = () => {
+    const field = pages[step].querySelector("input:invalid,select:invalid");
+    if (field) return field.reportValidity();
+    if (step===0 && !f.cliente.value) {
+      const search = f.querySelector('[role=combobox]');
+      search.setCustomValidity("Selecciona un cliente de la lista.");
+      return search.reportValidity();
+    }
+    show(step+1);
+  };
+  f.addEventListener("keydown",e=>{
+    if (e.key==="Enter" && !e.defaultPrevented && e.target.tagName==="INPUT" && step<3) {
+      e.preventDefault();
+      next.click();
+    }
+  });
+  f.addEventListener("submit",e=>{
+    if (step!==3) {e.preventDefault(); e.stopImmediatePropagation();}
+  },true);
+  show(0);
+}
+
 function form(title, path, html, id, record = null, cancel = false) {
   if (record) html += '<label class="wide">Motivo del cambio<input name="motivo" required maxlength="240" placeholder="Explica brevemente la corrección"></label>';
   const markup = `<form>${html}<aside role="alert"></aside><button type="submit" class="primary">${path === "ajustes" ? "Guardar parámetros" : "Guardar"}</button></form>`;
@@ -1165,6 +1311,9 @@ document.onclick = (e) => {
     p = data.prestamos.find((x) => x.id === id),
     today = data.hoy;
   if (canOpen(a)) return navigate(a);
+  if (a === "elegir" && !data.prestamos.some(l => l.saldo))
+    return modal("Registrar pago",`<p>No hay préstamos con saldo pendiente.</p>
+      ${btn(data.clientes.length?"crear":"nuevo",data.clientes.length?"Nuevo préstamo":"Agregar cliente","","primary")}`);
   if (a === "elegir")
     return modal(
       "Registrar pago",
@@ -1180,6 +1329,10 @@ document.onclick = (e) => {
         )
         .join("")}</div>`,
     );
+  if (a === "reset-audit") {
+    for (const key in auditFilters) auditFilters[key]="";
+    return render();
+  }
   if (a === "cerrar") return dlg.close();
   if (a === "libro") return kardex(client(id));
   if (a === "kardex") return kardex(client(p.cliente), p);
@@ -1236,13 +1389,16 @@ document.onclick = (e) => {
     form(
       editing ? "Editar préstamo #" + id : "Nuevo préstamo",
       "prestamos",
+      '<section class="loan-section wide"><h3 tabindex="-1">Selecciona al cliente</h3>' +
       (editing ? `<p>Cliente · ${esc(client(p.cliente).nombre)}</p>` : `<div class="wide client-search">
         <label>Cliente<input role="combobox" aria-expanded="false" aria-controls="client-options"
           aria-autocomplete="list" required autocomplete="off" placeholder="Buscar por nombre o cédula"></label>
         <input type="hidden" name="cliente">
         <div id="client-options" role="listbox" aria-label="Clientes" hidden></div>
       </div>`) +
-        input(`Capital prestado (BOB)`, "capital", "number", amount) +
+        '</section><section class="loan-section wide"><h3 tabindex="-1">Condiciones del préstamo</h3>' +
+        input("Capital prestado (BOB)", "capital", "number", amount) +
+        input("Interés acordado (%)","tasa","number",'required value="0" min="0" max="100" step="0.01"') +
         input(
           "Fecha de entrega",
           "inicio",
@@ -1250,18 +1406,17 @@ document.onclick = (e) => {
           `required value="${today}" max="${today}"`,
         ) +
         `<label>Forma de pago<select name="plan">${paymentOptions}</select></label>` +
+        '</section><section class="loan-section wide"><h3 tabindex="-1">Fechas y cuotas</h3>' +
         '<label><span id="due">Fecha de pago acordada</span><input type="date" name="primera" required></label>' +
         '<label hidden id="count">Número de cuotas<input type="number" name="numero" required min="1" max="360" value="1"></label>' +
-        input(
-          "Interés acordado (%)",
-          "tasa",
-          "number",
-          'required value="0" min="0" max="100" step="0.01"',
-        ) +
-        '<p id="total" aria-live="polite"></p><div id="dates" class="wide"></div>',
+        '<div id="dates" class="wide"></div></section>' +
+        (editing ? "" : '<section class="loan-section wide"><h3 tabindex="-1">Revisa antes de guardar</h3><dl class="loan-review wide"></dl></section>') +
+        '<p id="total" aria-live="polite"></p>',
       editing ? id : undefined, editing ? p : null,
     );
     const f = dlg.querySelector("form");
+    f.classList.add("loan-form");
+    if (editing) f.querySelector("h3").textContent = "Cliente";
     if (!editing) {
       setupClientSearch(f, id);
       f.plan.value = data.ajustes?.plan || "single";
@@ -1288,24 +1443,28 @@ document.onclick = (e) => {
         total =
           capital +
           Math.floor((capital * Math.round(f.tasa.value * 100) + 5000) / 10000);
-      q("#total").textContent =
-        `Capital ${money(capital)} · Interés ${money(total - capital)} · Total acordado ${money(total)}`;
-      if (editing) {
-        const invalid = total < p.abonado;
-        f.capital.setCustomValidity(invalid ? "El total no puede ser menor que lo cobrado." : "");
-        q("#total").textContent += invalid ? " · El total es menor que lo cobrado." :
-          ` · Pagado ${money(p.abonado)} · Saldo ${money(total-p.abonado)}`;
-      }
       const n = Number(f.numero.value);
+      const invalid = editing && total < p.abonado;
+      if (editing) f.capital.setCustomValidity(invalid ? "El total no puede ser menor que lo cobrado." : "");
+      const lines = [["Capital",capital],["Interés",total-capital],["Total acordado",total]];
+      if (editing && !invalid) lines.push(["Pagado",p.abonado],["Saldo",total-p.abonado]);
+      const preview = q("#total");
+      preview.innerHTML = lines.map(([title,value])=>
+        `<span>${title}<b>${money(value)}</b></span>`).join("");
+      if (invalid) preview.insertAdjacentHTML("beforeend","<strong>El total es menor que lo cobrado.</strong>");
+      else if (installments && f.numero.validity.valid && total>0) {
+        const low = Math.floor(total/n);
+        preview.insertAdjacentHTML("beforeend",`<strong>${n} cuotas de ${money(low)}${total%n ? " a "+money(low+1) : ""}</strong>`);
+      }
       q("#dates").innerHTML = "";
-      if (installments && f.primera.value && first.validity.valid && f.numero.validity.valid) {
+      if (f.primera.value && first.validity.valid && f.numero.validity.valid && f.capital.validity.valid && f.tasa.validity.valid) {
         const rows = Array.from({ length: n }, (_, i) => [
           i + 1,
           date(dueDate(f.primera.value, i, f.plan.value)),
           money(Math.floor(total / n) + Number(i < total % n)),
         ]);
         q("#dates").innerHTML =
-          `<b>Último vencimiento ${rows.at(-1)[1]}</b>` +
+          `<b>${installments ? n+" cuotas · Último vencimiento" : "Pago único"} ${rows.at(-1)[1]}</b>` +
           table("Cuota|Fecha acordada|Importe", rows);
       }
     };
@@ -1313,7 +1472,7 @@ document.onclick = (e) => {
     if (editing) {
       f.numero.value = p.numero;
       f.oninput();
-    }
+    } else loanSteps(f);
   }
   if (a === "pagar")
     form(
