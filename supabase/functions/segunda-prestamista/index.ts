@@ -44,6 +44,7 @@ Deno.serve(async (request) => {
       if (dbError.message === "Sin permiso") return fail("Solo la primera prestamista puede gestionar invitaciones.", 403);
       if (dbError.message === "Espera un minuto") return fail("Espera un minuto antes de generar otra clave.",429);
       if (dbError.message === "Correo no disponible") return fail("Este correo ya está en uso o tiene una invitación activa. Ingresa un correo diferente.", 409);
+      if (dbError.message === "Límite alcanzado") return fail("Límite máximo alcanzado: solo puedes tener hasta 2 cuentas invitadas (3 en total con la administradora). Cancela una invitación pendiente o elimina una cuenta para invitar a otra persona.", 409);
       return fail("Actualiza el estado antes de continuar.",409);
     }
     if (accion !== "invitar") {

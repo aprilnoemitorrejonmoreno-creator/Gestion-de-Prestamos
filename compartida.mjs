@@ -1,9 +1,10 @@
-import { erroresCliente } from "./public/cliente.mjs";
+import { erroresCliente, camposExtendidosCliente } from "./public/cliente.mjs";
 import { correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } from "./public/correo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { dueDate, addDays } from "./public/calendario.mjs";
 import {
+  notificarBienvenidaCliente,
   notificarPrestamoNuevo,
   notificarPagoNuevo,
   notificarPrestamoActualizado,
@@ -522,7 +523,8 @@ export async function shared(path, req, b, cents) {
   let campos;
   if (b.operacion !== "anular") switch (path) {
     case "/clientes": {
-      const [errorCliente] = Object.values(erroresCliente(b));
+      const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
+      const [errorCliente] = Object.values(erroresCliente(b, { hoy }));
       if (errorCliente) fail(400, errorCliente);
       const correoCliente = b.correo?.trim() || null;
       if (correoCliente) await verificarDominioMx(correoCliente);
@@ -531,6 +533,7 @@ export async function shared(path, req, b, cents) {
         documento: b.documento.trim(),
         telefono: (b.telefono ?? "").trim(),
         correo: correoCliente,
+        ...camposExtendidosCliente(b),
       };
       break;
     }
@@ -574,10 +577,13 @@ export async function shared(path, req, b, cents) {
   if (corregir) {
     if (!Number.isInteger(b.registro) || typeof b.motivo !== "string" || !b.motivo.trim())
       fail(400,"Indica el motivo del cambio.");
-    if (b.notificar !== false && (path === "/prestamos" || path === "/pagos")) {
+    if (b.notificar !== false && (path === "/prestamos" || path === "/pagos" || (path === "/clientes" && b.operacion !== "anular"))) {
       try {
         const before = await snapshot(client);
-        if (path === "/prestamos") {
+        if (path === "/clientes") {
+          const c = before.clientes.find(x => x.id === b.registro);
+          if (c) previo = { correo: c.correo || "" };
+        } else if (path === "/prestamos") {
           const p = before.prestamos.find(x => x.id === b.registro);
           const c = p && before.clientes.find(x => x.id === p.cliente);
           if (p && c) previo = { prestamo: p, cliente: c };
@@ -611,9 +617,23 @@ export async function shared(path, req, b, cents) {
   if (error?.code === "23514" && path === "/clientes") {
     const msg = String(error.message || "");
     if (msg.includes("correo")) fail(400, errorCorreo);
+    if (msg.includes("documento_vencimiento")) fail(400, "Ingresa una fecha válida de vencimiento de la cédula.");
     if (msg.includes("documento")) fail(400, "La cédula de identidad debe tener exactamente 8 dígitos.");
     if (msg.includes("telefono")) fail(400, "El teléfono debe tener exactamente 8 dígitos.");
     if (msg.includes("nombre")) fail(400, "Revisa el nombre completo del cliente (máximo 120 caracteres).");
+    if (msg.includes("domicilio_direccion")) fail(400, "Revisa la dirección del domicilio (máximo 240 caracteres).");
+    if (msg.includes("domicilio_detalle")) fail(400, "Revisa el detalle del domicilio (máximo 500 caracteres).");
+    if (msg.includes("domicilio_ubicacion")) fail(400, "Revisa la ubicación del domicilio (máximo 500 caracteres).");
+    if (msg.includes("negocio_direccion")) fail(400, "Revisa la dirección del negocio (máximo 240 caracteres).");
+    if (msg.includes("negocio_detalle")) fail(400, "Revisa el detalle del negocio (máximo 500 caracteres).");
+    if (msg.includes("negocio_ubicacion")) fail(400, "Revisa la ubicación del negocio (máximo 500 caracteres).");
+    if (msg.includes("actividad_economica")) fail(400, "Revisa la actividad económica (máximo 160 caracteres).");
+    if (msg.includes("actividad_inicio")) fail(400, "Ingresa una fecha válida de inicio de actividad.");
+    if (msg.includes("referencia_familiar")) fail(400, "La referencia familiar admite hasta 240 caracteres.");
+    if (msg.includes("referencia_comercial")) fail(400, "La referencia comercial admite hasta 240 caracteres.");
+    if (msg.includes("conyuge")) fail(400, "El campo cónyuge admite hasta 160 caracteres.");
+    if (msg.includes("bienes_hogar")) fail(400, "El detalle de bienes del hogar admite hasta 600 caracteres.");
+    if (msg.includes("bienes_negocio")) fail(400, "El detalle de bienes del negocio admite hasta 600 caracteres.");
   }
   if (error) {
     if (!["23505", "P0001", "22P02"].includes(error.code)) {
@@ -637,7 +657,19 @@ export async function shared(path, req, b, cents) {
     fail(503, "Cambio guardado. Recarga la página antes de continuar.");
   }
   let correo = null;
-  if (b.notificar !== false && (path === "/prestamos" || path === "/pagos")) {
+  if (b.notificar !== false && path === "/clientes") {
+    if (!corregir) {
+      const cliente = snap.clientes.find((c) => c.id === data.id);
+      if (cliente?.correo) correo = await notificarBienvenidaCliente(cliente, { esActualizacion: false });
+    } else if (b.operacion !== "anular") {
+      const cliente = snap.clientes.find((c) => c.id === b.registro);
+      const antes = String(previo?.correo || "").trim().toLowerCase();
+      const despues = String(cliente?.correo || "").trim().toLowerCase();
+      if (despues && despues !== antes) {
+        correo = await notificarBienvenidaCliente(cliente, { esActualizacion: true });
+      }
+    }
+  } else if (b.notificar !== false && (path === "/prestamos" || path === "/pagos")) {
     if (!corregir) {
       if (path === "/prestamos") {
         const prestamo = snap.prestamos.find((p) => p.id === data.id);

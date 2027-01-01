@@ -71,15 +71,15 @@ function wrapEmail({ title, preheader, heading, bodyHtml, footerNote }) {
     }
   </style>
 </head>
-<body style="margin:0;padding:0;background-color:#eff5f6;font-family:Arial,Helvetica,sans-serif">
+<body style="margin:0;padding:0;background-color:#f3f7fb;font-family:Arial,Helvetica,sans-serif">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${esc(preheader)}</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eff5f6">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f3f7fb">
     <tr><td class="canvas" align="center" style="padding:32px 14px">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;border:1px solid #d8e5e8;border-radius:18px;border-collapse:separate">
-        <tr><td class="brand" bgcolor="#0a2c41" style="padding:22px 28px;border-radius:17px 17px 0 0;border-bottom:3px solid #29c5bb">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;border:1px solid #d5e2f0;border-radius:18px;border-collapse:separate">
+        <tr><td class="brand" bgcolor="#062859" style="padding:22px 28px;border-radius:17px 17px 0 0;border-bottom:3px solid #ea6a08">
           <table role="presentation" cellpadding="0" cellspacing="0" border="0">
             <tr>
-              <td width="38" height="38" align="center" valign="middle" bgcolor="#087f82" style="border-radius:11px">
+              <td width="38" height="38" align="center" valign="middle" bgcolor="#0d6ec2" style="border-radius:11px">
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:1px;line-height:1px">
                   <tr><td width="4" height="6"></td><td width="4"></td><td width="4"></td><td width="4"></td><td width="4" bgcolor="#ffffff"></td></tr>
                   <tr><td height="6"></td><td></td><td bgcolor="#ffffff"></td><td></td><td bgcolor="#ffffff"></td></tr>
@@ -90,10 +90,10 @@ function wrapEmail({ title, preheader, heading, bodyHtml, footerNote }) {
             </tr>
           </table>
         </td></tr>
-        <tr><td class="content" align="left" style="padding:28px;font:15px/23px Arial,sans-serif;color:#365468">
-          <h1 class="title" style="margin:0 0 12px;color:#0a2c41;font:bold 24px/31px Arial,sans-serif;letter-spacing:-0.5px">${esc(heading)}</h1>
+        <tr><td class="content" align="left" style="padding:28px;font:15px/23px Arial,sans-serif;color:#385373">
+          <h1 class="title" style="margin:0 0 12px;color:#062859;font:bold 24px/31px Arial,sans-serif;letter-spacing:-0.5px">${esc(heading)}</h1>
           ${bodyHtml}
-          <p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #dce7ea;font:13px/20px Arial,sans-serif;color:#50697a">${esc(footerNote)}</p>
+          <p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #d5e2f0;font:13px/20px Arial,sans-serif;color:#546f8e">${esc(footerNote)}</p>
         </td></tr>
       </table>
     </td></tr>
@@ -104,8 +104,8 @@ function wrapEmail({ title, preheader, heading, bodyHtml, footerNote }) {
 
 function detailRow(label, value, bold = false) {
   return `<tr>
-    <td style="padding:8px 0;border-bottom:1px solid #e6eff1;color:#50697a;font:14px/20px Arial,sans-serif">${esc(label)}</td>
-    <td align="right" style="padding:8px 0;border-bottom:1px solid #e6eff1;color:#0a2c41;font:${bold ? "bold " : ""}14px/20px Arial,sans-serif">${esc(value)}</td>
+    <td style="padding:8px 0;border-bottom:1px solid #e4edf6;color:#546f8e;font:14px/20px Arial,sans-serif">${esc(label)}</td>
+    <td align="right" style="padding:8px 0;border-bottom:1px solid #e4edf6;color:#062859;font:${bold ? "bold " : ""}14px/20px Arial,sans-serif">${esc(value)}</td>
   </tr>`;
 }
 
@@ -124,11 +124,11 @@ export function armarInformePrestamo(cliente, prestamo, ajustes = {}) {
   const tolerancia = Number(ajustes.dias || 0);
   const bodyHtml = `
     <p style="margin:0 0 18px">Hola <strong>${esc(cliente.nombre)}</strong>, aquí tienes el detalle de tu préstamo entregado el <strong>${esc(date(prestamo.inicio))}</strong> en Préstamos Moralba.</p>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#edf9f8" style="border:1px solid #b9e6e2;border-radius:12px;margin-bottom:20px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#e8f3fc" style="border:1px solid #b5d5f2;border-radius:12px;margin-bottom:20px">
       <tr><td align="center" style="padding:18px 12px">
-        <p style="margin:0;color:#00676a;font:bold 11px/16px Arial,sans-serif;letter-spacing:1.3px">TOTAL ACORDADO</p>
-        <p class="amount" style="margin:6px 0 4px;font:bold 30px/36px Arial,sans-serif;color:#092e44">${esc(money(prestamo.total))}</p>
-        <p style="margin:0;color:#365468;font:13px/19px Arial,sans-serif">${esc(planLabel(prestamo))}</p>
+        <p style="margin:0;color:#0d6ec2;font:bold 11px/16px Arial,sans-serif;letter-spacing:1.3px">TOTAL ACORDADO</p>
+        <p class="amount" style="margin:6px 0 4px;font:bold 30px/36px Arial,sans-serif;color:#062859">${esc(money(prestamo.total))}</p>
+        <p style="margin:0;color:#385373;font:13px/19px Arial,sans-serif">${esc(planLabel(prestamo))}</p>
       </td></tr>
     </table>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px">
@@ -186,8 +186,9 @@ export function armarComprobantePago(cliente, prestamo, pago, ajustes = {}) {
   const saldado = prestamo.saldo === 0;
   const metodo = ajustes.metodo || "proporcional";
   const { interest, principal } = splitPayment(prestamo, pago.id, metodo);
-  const badgeBg = saldado ? "#dff7f0" : "#edf9f8";
-  const badgeBorder = saldado ? "#7fd8c2" : "#b9e6e2";
+  const badgeBg = saldado ? "#fef0e4" : "#e8f3fc";
+  const badgeBorder = saldado ? "#f5bc8a" : "#b5d5f2";
+  const badgeLabel = saldado ? "#c95800" : "#0d6ec2";
   const kicker = saldado ? "PRÉSTAMO PAGADO EN SU TOTALIDAD" : "MONTO PAGADO";
   const heading = saldado
     ? "¡Préstamo saldado!"
@@ -204,9 +205,9 @@ export function armarComprobantePago(cliente, prestamo, pago, ajustes = {}) {
     }</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${badgeBg}" style="border:1px solid ${badgeBorder};border-radius:12px;margin-bottom:20px">
       <tr><td align="center" style="padding:18px 12px">
-        <p style="margin:0;color:#00676a;font:bold 11px/16px Arial,sans-serif;letter-spacing:1.3px">${esc(kicker)}</p>
-        <p class="amount" style="margin:6px 0 4px;font:bold 30px/36px Arial,sans-serif;color:#092e44">${esc(money(pago.importe))}</p>
-        <p style="margin:0;color:#365468;font:13px/19px Arial,sans-serif">${
+        <p style="margin:0;color:${badgeLabel};font:bold 11px/16px Arial,sans-serif;letter-spacing:1.3px">${esc(kicker)}</p>
+        <p class="amount" style="margin:6px 0 4px;font:bold 30px/36px Arial,sans-serif;color:#062859">${esc(money(pago.importe))}</p>
+        <p style="margin:0;color:#385373;font:13px/19px Arial,sans-serif">${
           saldado ? "Sin deuda pendiente en este préstamo" : `Saldo pendiente: ${esc(money(prestamo.saldo))}`
         }</p>
       </td></tr>
@@ -313,7 +314,7 @@ export async function notificarPagoNuevo(cliente, prestamo, pago, ajustes, trans
 
 function motivoBox(motivo) {
   return motivo
-    ? `<div style="margin:14px 0;padding:12px 14px;border-radius:10px;background:#f4f8f9;border-left:3px solid #087f82;color:#365468;font:14px/20px Arial,sans-serif"><strong>Motivo:</strong> ${esc(motivo)}</div>`
+    ? `<div style="margin:14px 0;padding:12px 14px;border-radius:10px;background:#f3f7fb;border-left:3px solid #ea6a08;color:#385373;font:14px/20px Arial,sans-serif"><strong>Motivo:</strong> ${esc(motivo)}</div>`
     : "";
 }
 
@@ -491,4 +492,59 @@ export async function notificarPagoAnulado(cliente, prestamo, pagoAnulado, motiv
   if (!cliente?.correo) return { enviado: false, motivo: "sin_correo", tipo: "pago_anulado" };
   const msg = armarPagoAnulado(cliente, prestamo, pagoAnulado, motivo);
   return { ...(await enviarCorreoCliente({ to: cliente.correo, ...msg }, transportOverride)), tipo: "pago_anulado" };
+}
+
+export function armarBienvenidaCliente(cliente, { esActualizacion = false } = {}) {
+  const subject = esActualizacion
+    ? "Tu correo fue registrado en Préstamos Moralba"
+    : "Bienvenido(a) a Préstamos Moralba";
+  const heading = esActualizacion
+    ? "Correo registrado en Préstamos Moralba"
+    : "¡Te damos la bienvenida!";
+  const intro = esActualizacion
+    ? `Hola <strong>${esc(cliente.nombre)}</strong>, confirmamos que este correo electrónico quedó vinculado a tu registro de cliente en <strong>Préstamos Moralba</strong>.`
+    : `Hola <strong>${esc(cliente.nombre)}</strong>, ya quedaste registrado(a) como cliente en <strong>Préstamos Moralba</strong>.`;
+  const preheader = esActualizacion
+    ? "A partir de ahora recibirás aquí tus informes y comprobantes."
+    : "Ya eres cliente de Préstamos Moralba. Aquí recibirás tus informes y comprobantes.";
+  const bodyHtml = `
+    <p style="margin:0 0 14px">${intro}</p>
+    <div style="margin:16px 0;padding:16px 18px;border-radius:12px;background:#e8f3fc;border:1px solid #b5d5f2;color:#062859;font:14px/22px Arial,sans-serif">
+      <p style="margin:0 0 8px;color:#0d6ec2;font:bold 12px/18px Arial,sans-serif;letter-spacing:1.2px">¿QUÉ RECIBIRÁS EN ESTE CORREO?</p>
+      <ul style="margin:0;padding-left:18px;color:#385373">
+        <li style="margin:0 0 4px">Informes de tus préstamos con su cronograma completo de pagos.</li>
+        <li style="margin:0 0 4px">Comprobantes detallados cada vez que realices un pago.</li>
+        <li>Avisos de actualización o cancelación total cuando corresponda.</li>
+      </ul>
+    </div>
+    <p style="margin:0;font:14px/21px Arial,sans-serif;color:#50697a">No necesitas crear usuario ni contraseña; nosotros te enviaremos cada comprobante directamente a esta dirección.</p>`;
+  const textLines = [
+    esActualizacion
+      ? `Hola ${cliente.nombre}, confirmamos que este correo quedó vinculado a tu registro de cliente en Préstamos Moralba.`
+      : `Hola ${cliente.nombre}, ya quedaste registrado(a) como cliente en Préstamos Moralba.`,
+    "A partir de ahora recibirás en este correo:",
+    "- Informes de tus préstamos y cronogramas de pago.",
+    "- Comprobantes cada vez que registres un pago.",
+    "- Avisos de actualización o cancelación total.",
+    "Si no reconoces este registro, puedes ignorar este mensaje o avisarnos.",
+  ];
+  return {
+    subject,
+    text: textLines.join("\n"),
+    html: wrapEmail({
+      title: esActualizacion ? "Correo registrado" : "Bienvenido(a)",
+      preheader,
+      heading,
+      bodyHtml,
+      footerNote: "Si no reconoces este registro, puedes ignorar este correo o comunicarte con Préstamos Moralba.",
+    }),
+  };
+}
+
+export async function notificarBienvenidaCliente(cliente, opciones = {}, transportOverride = null) {
+  const esActualizacion = Boolean(opciones?.esActualizacion);
+  const tipo = esActualizacion ? "cliente_correo_actualizado" : "cliente_bienvenida";
+  if (!cliente?.correo) return { enviado: false, motivo: "sin_correo", tipo };
+  const msg = armarBienvenidaCliente(cliente, { esActualizacion });
+  return { ...(await enviarCorreoCliente({ to: cliente.correo, ...msg }, transportOverride)), tipo };
 }

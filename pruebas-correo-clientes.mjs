@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  armarBienvenidaCliente,
   armarInformePrestamo,
   armarComprobantePago,
   armarPrestamoActualizado,
@@ -7,6 +8,7 @@ import {
   armarPagoActualizado,
   armarPagoAnulado,
   enviarCorreoCliente,
+  notificarBienvenidaCliente,
   notificarPrestamoNuevo,
   notificarPagoNuevo,
   notificarPrestamoActualizado,
@@ -128,4 +130,23 @@ const failingTransport = {
 };
 assert.deepEqual(await notificarPrestamoNuevo(cliente, prestamo, ajustes, failingTransport), { enviado: false, motivo: "error" });
 
-console.log("OK: informe de préstamo, comprobante parcial, carta de cancelación y manejo seguro de Gmail SMTP");
+// 6. Correo de bienvenida al crear cliente y al agregar/cambiar correo.
+const welcomeNew = armarBienvenidaCliente(cliente);
+assert.equal(welcomeNew.subject, "Bienvenido(a) a Préstamos Moralba");
+assert.ok(welcomeNew.html.includes("Préstamos Moralba"));
+assert.ok(!welcomeNew.html.includes("<script>"), "debe escapar HTML en nombre de bienvenida");
+assert.ok(welcomeNew.html.includes("&lt;script&gt;"));
+assert.ok(!/#\d+\b/.test(welcomeNew.text), "no debe exponer ID secuencial en el texto de bienvenida");
+assert.ok(!welcomeNew.subject.includes("#1"), "no debe exponer ID secuencial en el asunto");
+
+const welcomeUpd = armarBienvenidaCliente(cliente, { esActualizacion: true });
+assert.equal(welcomeUpd.subject, "Tu correo fue registrado en Préstamos Moralba");
+assert.ok(welcomeUpd.html.includes("vinculado a tu registro"));
+
+assert.deepEqual(await notificarBienvenidaCliente(cliente, {}, fakeTransport), { enviado: true, tipo: "cliente_bienvenida" });
+assert.deepEqual(await notificarBienvenidaCliente(cliente, { esActualizacion: true }, fakeTransport), { enviado: true, tipo: "cliente_correo_actualizado" });
+assert.deepEqual(await notificarBienvenidaCliente({ ...cliente, correo: null }, {}, fakeTransport), { enviado: false, motivo: "sin_correo", tipo: "cliente_bienvenida" });
+assert.deepEqual(await notificarBienvenidaCliente(cliente, {}, failingTransport), { enviado: false, motivo: "error", tipo: "cliente_bienvenida" });
+assert.equal(sent.length, 8);
+
+console.log("OK: bienvenida de cliente, informe de préstamo, comprobante parcial, carta de cancelación y manejo seguro de Gmail SMTP");

@@ -75,10 +75,30 @@ function settings() {
    .join("")}</select></label>
  <p id="rule"></p><p>La tolerancia y el reparto se aplican también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>`,
   );
-  const f = main.querySelector("form");
+  const prefsCard = main.querySelector("section.prefs");
+  const grid = document.createElement("div");
+  grid.className = "settings-grid params-grid";
+  const summary = document.createElement("aside");
+  summary.className = "panel prefs-summary";
+  summary.setAttribute("aria-label", "Vista previa de reglas activas");
+  summary.innerHTML = `<h2>${icon("resumen")}Reglas activas</h2>
+    <p class="prefs-lead">Resumen en tiempo real de cómo se calcularán los nuevos préstamos y vencimientos.</p>
+    <dl class="prefs-dl">
+      <div><dt>Moneda</dt><dd>BOB (Bolivianos)</dd></div>
+      <div><dt>Forma de pago</dt><dd id="sum-plan"></dd></div>
+      <div><dt>Interés inicial</dt><dd id="sum-rate"></dd></div>
+      <div><dt>Tolerancia</dt><dd id="sum-days"></dd></div>
+      <div><dt>Distribución</dt><dd id="sum-method"></dd></div>
+    </dl>
+    <div class="prefs-note">Los cambios se registran en <strong>Auditoría</strong> y se comparten automáticamente entre las cuentas con acceso.</div>`;
+  prefsCard.replaceWith(grid);
+  grid.append(prefsCard, summary);
+  const f = grid.querySelector("form");
   for (const key of ["plan", "metodo"]) f.elements[key].value = prefs[key];
+  const planLabels = { single: "Pago único", weekly: "Semanal", fortnight: "Quincenal (15 días)", monthly: "Mensual" };
   f.oninput = () => {
     const days = Number(f.dias.value);
+    const rate = Number(f.tasa_inicial.value);
     q("#example").textContent = f.dias.validity.valid
       ? `Si vence hoy y queda saldo, figurará como atrasado desde el ${date(addDays(data.hoy, days + 1))}.`
       : "";
@@ -90,6 +110,10 @@ function settings() {
       interes:
         "Primero se cubren los intereses acordados. El resto se aplica al capital.",
     }[f.metodo.value];
+    q("#sum-plan").textContent = planLabels[f.plan.value] || f.plan.value;
+    q("#sum-rate").textContent = Number.isFinite(rate) ? `${rate}%` : "0%";
+    q("#sum-days").textContent = Number.isFinite(days) ? (days === 0 ? "Sin tolerancia" : `${days} ${days === 1 ? "día" : "días"}`) : "—";
+    q("#sum-method").textContent = methods[f.metodo.value] || f.metodo.value;
   };
   f.oninput();
 }
@@ -114,7 +138,7 @@ function myProfile() {
     <div class="profile-save"><button class="primary">Guardar nombre</button><aside role="status"></aside></div></form></section>
     <section class="panel"><h2>${icon("shield")}Seguridad y acceso</h2>
       <dl>${desde ? `<div><dt>Cuenta creada</dt><dd>${stamp(desde,false)}</dd></div>` : ""}
-      ${ingreso ? `<div><dt>Último ingreso · Bolivia</dt><dd>${stamp(ingreso)}</dd></div>` : ""}</dl>
+      ${ingreso ? `<div><dt>Último ingreso</dt><dd>${stamp(ingreso)}</dd></div>` : ""}</dl>
       <div class="actions profile-actions">
         <button type="button" class="profile-password">Cambiar contraseña</button>
         <button type="button" class="profile-email">Cambiar correo</button>
@@ -122,7 +146,7 @@ function myProfile() {
     </section>
     <section class="panel profile-log"><div class="row"><h2>${icon("auditoria")}Mi actividad reciente</h2>${btn("auditoria","Ver auditoría")}</div>
       ${recent.length ? recent.map(x => `<div class="profile-event">
-        <span>${{INSERT:"Registro",UPDATE:"Actualización",DELETE:"Baja"}[x.accion] || "Cambio"} en ${esc(activityLabel(x.tabla))}${x.registro ? " #" + esc(x.registro) : ""}</span>
+        <span>${{INSERT:"Registro",UPDATE:"Actualización",DELETE:"Baja"}[x.accion] || "Cambio"} en ${esc(activityLabel(x.tabla))}</span>
         <time>${stamp(x.momento)}</time></div>`).join("") :
         "<p>No hay cambios tuyos entre los últimos 100 registros de Auditoría.</p>"}
     </section>`;
@@ -359,6 +383,11 @@ function invitationPanel() {
   panel.className = "settings-grid invite";
   panel.innerHTML = `<section class="panel prefs"><h2>${icon("invitaciones")}Nueva invitación</h2>
     <p>Escribe el correo que usará para entrar. Comparte la contraseña temporal en privado. Al crear su propia contraseña podrá consultar y modificar toda la cartera.</p>
+    <div class="invite-quota" aria-live="polite">
+      <div class="invite-quota-row"><strong>Cupos de invitación</strong><span id="quota-label">0 de 2 usados</span></div>
+      <div class="invite-quota-track"><span id="quota-bar"></span></div>
+      <small id="quota-note">Máximo 2 cuentas invitadas (3 en total con la administradora).</small>
+    </div>
     <form><label class="wide">Correo de la persona invitada
     <input type="email" name="correo" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="Correo electrónico"></label>
     <button class="primary">Generar contraseña temporal</button></form>
@@ -392,6 +421,26 @@ function invitationPanel() {
   }
   let knownActivas = [];
   let knownPendientes = [];
+  let inviteLimit = 2;
+  const quotaLabel = panel.querySelector("#quota-label");
+  const quotaBar = panel.querySelector("#quota-bar");
+  const quotaNote = panel.querySelector("#quota-note");
+  const quotaBox = panel.querySelector(".invite-quota");
+  const inviteBtn = form.querySelector("button");
+  const syncQuota = () => {
+    const used = knownActivas.length + knownPendientes.length;
+    const full = used >= inviteLimit;
+    const pct = Math.min(100, Math.round((used / inviteLimit) * 100));
+    quotaLabel.textContent = `${used} de ${inviteLimit} usados`;
+    quotaBar.style.width = `${pct}%`;
+    quotaBox.classList.toggle("is-full", full);
+    email.disabled = full;
+    inviteBtn.disabled = full;
+    quotaNote.textContent = full
+      ? `Límite alcanzado (${inviteLimit} de ${inviteLimit}). Cancela una invitación pendiente o elimina una cuenta para invitar a otra persona.`
+      : `Te ${inviteLimit - used === 1 ? "queda 1 cupo disponible" : `quedan ${inviteLimit - used} cupos disponibles`} (máximo ${inviteLimit} invitadas, ${inviteLimit + 1} en total con la administradora).`;
+  };
+  syncQuota();
   // Solo la respuesta de generación incluye la clave. No persistirla.
   function attachCredential(row, password) {
     const box = document.createElement("div");
@@ -497,6 +546,8 @@ function invitationPanel() {
       const result = await postAccount("/invitaciones", {accion, correo, version, usuario});
       knownActivas = result.activas || [];
       knownPendientes = result.pendientes || [];
+      if (Number.isInteger(result.limite) && result.limite > 0) inviteLimit = result.limite;
+      syncQuota();
       const previous = new Map([...people.querySelectorAll(".invite-key")].map(box =>
         [box.parentElement.querySelector("[data-version]").dataset.version, box]));
       people.innerHTML = result.pendientes.map(x => `<article>
@@ -522,7 +573,7 @@ function invitationPanel() {
           row.firstElementChild.after(old);
         }
       });
-      if (!people.children.length) people.innerHTML = "<p>Aún no hay otras cuentas ni invitaciones pendientes.</p>";
+      if (!people.children.length) people.innerHTML = `<div class="compact-empty invite-empty">${icon("clientes")}<strong>Solo tú tienes acceso</strong><small>Invita a otra prestamista desde el formulario para compartir esta cartera.</small></div>`;
       people.onclick = e => {
         const control = e.target.closest("[data-account]");
         if (control) {
@@ -623,7 +674,7 @@ function totals(loans, overview = false) {
     progress = null,
   ) => `<div class="portion"><small>${label}${overview ? icon(highlight ? "pagos" : label === "Capital prestado" ? "inicio" : "clock") : ""}</small><b>${money(value)}</b>
  ${progress ? `<div class="kpi-progress" role="progressbar" aria-valuenow="${progress.paidPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Progreso de cobro">
-   <div class="kpi-progress-track"><span style="width:${progress.paidPct}%"></span></div>
+   <div class="kpi-progress-track"><span data-w="${progress.paidPct}"></span></div>
    <div class="kpi-progress-labels"><span>Cobrado ${progress.paidPct}%</span><span>Pendiente ${progress.leftPct}%</span></div>
  </div>` : ""}
  <div class="parts"><span>${key1}<strong>${money(v1)}</strong></span><span class="${highlight ? "earned" : ""}">${key2}<strong>${money(v2)}</strong></span></div></div>`;
@@ -684,12 +735,70 @@ function profile(c) {
     <div class="client-metrics"><span>Total acordado<b>${money(agreed(p))}</b></span>
       <span>Pagado<b>${money(p.abonado)}</b></span><span>Saldo<b>${money(p.saldo)}</b></span></div>
     <div class="actions">${btn("ver","Ver detalle",p.id)}${p.saldo ? btn("pagar","Registrar pago",p.id,"primary") : ""}</div></article>`;
+  const extraRow = (label, value, isDate = false) =>
+    `<div class="detail-item"><span>${esc(label)}</span><b>${value ? (isDate ? date(value) : esc(value)) : "—"}</b></div>`;
+  const ciExpired = c.documento_vencimiento && data?.hoy && c.documento_vencimiento < data.hoy;
+  const mapPinSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
+  const mapInfo = (v) => (parsearUbicacionMaps && v ? parsearUbicacionMaps(v) : null);
+  const domMap = mapInfo(c.domicilio_ubicacion);
+  const negMap = mapInfo(c.negocio_ubicacion);
+  const mapRow = (label, info) =>
+    `<div class="detail-item wide-item"><span>${esc(label)}</span>${info ? `<b>${esc(info.valor)}</b><a class="btn-maps" href="${esc(info.url)}" target="_blank" rel="noopener noreferrer">${mapPinSvg}<span>Abrir en Google Maps</span></a>` : "<b>—</b>"}</div>`;
+  const quickMaps = [
+    domMap ? `<a class="btn-maps-pill" href="${esc(domMap.url)}" target="_blank" rel="noopener noreferrer">${mapPinSvg}<span>Mapa domicilio</span></a>` : "",
+    negMap ? `<a class="btn-maps-pill" href="${esc(negMap.url)}" target="_blank" rel="noopener noreferrer">${mapPinSvg}<span>Mapa negocio</span></a>` : "",
+  ].filter(Boolean).join("");
+  const contactHtml = contactActions(c, waMsg) + (quickMaps ? `<div class="contact-actions map-quick-actions">${quickMaps}</div>` : "");
+  const extendedHtml = `<details class="client-breakdown client-extended">
+    <summary>Datos del cliente (identificación, domicilio, negocio y referencias)</summary>
+    <div class="client-detail-groups">
+      <div class="client-detail-group">
+        <h4>Identificación</h4>
+        <div class="detail-grid">
+          ${extraRow("Cédula de identidad", c.documento)}
+          <div class="detail-item"><span>Vencimiento de la cédula</span><b>${c.documento_vencimiento ? date(c.documento_vencimiento) : "—"}${ciExpired ? ' <em class="ci-expired">Vencida</em>' : ""}</b></div>
+          ${extraRow("Teléfono", c.telefono ? "+591 " + c.telefono : null)}
+          ${extraRow("Correo electrónico", c.correo)}
+        </div>
+      </div>
+      <div class="client-detail-group">
+        <h4>Domicilio</h4>
+        <div class="detail-grid">
+          ${extraRow("Dirección del domicilio", c.domicilio_direccion)}
+          ${extraRow("Detalle de la dirección", c.domicilio_detalle)}
+          ${mapRow("Ubicación en Google Maps", domMap)}
+        </div>
+      </div>
+      <div class="client-detail-group">
+        <h4>Negocio y actividad económica</h4>
+        <div class="detail-grid">
+          ${extraRow("Dirección del negocio", c.negocio_direccion)}
+          ${extraRow("Detalle de la dirección", c.negocio_detalle)}
+          ${mapRow("Ubicación en Google Maps", negMap)}
+          ${extraRow("Actividad económica", c.actividad_economica)}
+          ${extraRow("Fecha de inicio de actividad", c.actividad_inicio, true)}
+        </div>
+      </div>
+      <div class="client-detail-group">
+        <h4>Referencias y datos adicionales</h4>
+        <div class="detail-grid">
+          ${extraRow("Referencia familiar", c.referencia_familiar)}
+          ${extraRow("Referencia comercial", c.referencia_comercial)}
+          ${extraRow("Cónyuge", c.conyuge)}
+          ${extraRow("Bienes del hogar", c.bienes_hogar)}
+          ${extraRow("Bienes del negocio", c.bienes_negocio)}
+        </div>
+      </div>
+    </div>
+  </details>`;
   modal(esc(c.nombre), `<div class="client-info">
-    <div>CI ${esc(c.documento)} · ${c.telefono ? "+591 " + esc(c.telefono) : "Sin teléfono"}
-    ${c.correo ? `<small>${esc(c.correo)}</small>` : ""}</div>${btn("editar-cliente","Editar cliente",c.id,"link")}</div>
-    ${contactActions(c, waMsg)}
+    <div>CI ${esc(c.documento)}${c.documento_vencimiento ? ` · Vence ${date(c.documento_vencimiento)}` : ""} · ${c.telefono ? "+591 " + esc(c.telefono) : "Sin teléfono"}
+    ${c.correo ? `<small>${esc(c.correo)}</small>` : ""}
+    ${c.actividad_economica ? `<small>${esc(c.actividad_economica)}</small>` : ""}</div>${btn("editar-cliente","Editar cliente",c.id,"link")}</div>
+    ${contactHtml}
     <div class="client-metrics client-balance"><span>Saldo pendiente<b>${money(sum(loans,"saldo"))}</b></span>
     <span>Total pagado<b>${money(sum(loans,"abonado"))}</b></span><span>Préstamos activos<b>${active.length}</b></span></div>
+    ${extendedHtml}
     ${loans.length ? `<details class="client-breakdown"><summary>Desglose de capital e intereses</summary>${totals(loans)}</details>` : ""}
     <div class="actions">${btn("crear","+ Nuevo préstamo",c.id,"primary")}${btn("libro","Kardex del cliente",c.id)}${btn("imprimir-cliente","Imprimir / PDF",c.id)}</div>
     <h3>Préstamos activos (${active.length})</h3>
@@ -781,6 +890,7 @@ function canOpen(key, account = data) {
 }
 function shell(user, exit) {
   document.body.classList.remove("locked", "welcome");
+  if (location.hash === "#acceso") history.replaceState(null, "", location.pathname);
   q("nav").innerHTML =
     q("nav strong").outerHTML +
     `<div class="links">${Object.entries(pages)
@@ -791,7 +901,7 @@ function shell(user, exit) {
  <button id="logout">${icon("salir")}Cerrar sesión</button></footer>`;
   q("header").insertAdjacentHTML(
     "afterend",
-    `<div id="shade" hidden></div><div class="toolbar"><button id="menu" aria-label="Menú" aria-expanded="false">${icon("menu")}</button><strong class="mobile-brand">${q("nav strong svg").outerHTML}Préstamos Moralba</strong><small id="fecha"></small><span id="net-status" class="net-badge" role="status" hidden>Sin conexión</span>
+    `<div id="shade" hidden></div><div class="toolbar"><button id="menu" aria-label="Menú" aria-expanded="false">${icon("menu")}</button><strong class="mobile-brand"><img class="brand-logo logo-for-light" src="/logo-moralba.png" alt="Préstamos Moralba" width="560" height="350"><img class="brand-logo logo-for-dark" src="/logo-moralba-dark.png" alt="" aria-hidden="true" width="560" height="350"></strong><small id="fecha"></small><span id="net-status" class="net-badge" role="status" hidden>Sin conexión</span>
  <button id="finder" aria-label="Buscar cliente">${icon("buscar")}<span>Buscar cliente</span><kbd>Ctrl K</kbd></button>
  ${themeButton()}</div>`,
   );
@@ -924,7 +1034,7 @@ function monthlyCollections(receipts) {
         const pct = amount > 0 ? Math.max(8, Math.round((100 * amount) / peak)) : 3;
         return `<button type="button" class="vbar-col${isCurrent ? " current" : ""}${amount === 0 ? " empty-bar" : ""}" data-month="${key}" aria-label="${mLabel} ${key.slice(0,4)}: ${esc(money(amount))}">
           <span class="vbar-tip">${esc(money(amount))}</span>
-          <span class="vbar-track"><span class="vbar-fill" style="height:${pct}%"></span></span>
+          <span class="vbar-track"><span class="vbar-fill" data-h="${pct}"></span></span>
           <time datetime="${key}">${mLabel}</time>
         </button>`;
       }).join("")}
@@ -1019,13 +1129,21 @@ function activityLabel(table) {
 
 function changeSummary(info) {
   if (!info) return "";
-  const labels = {nombre:"Nombre", documento:"CI", telefono:"Teléfono", correo:"Correo", capital:"Capital",
-    tasa:"Interés", numero:"Cuotas", plan:"Forma de pago", inicio:"Entrega", primera:"Primer vencimiento",
-    total:"Total", fecha:"Fecha", nota:"Nota", importe:"Importe"};
+  const labels = {
+    nombre:"Nombre", documento:"CI", documento_vencimiento:"Vencimiento CI",
+    telefono:"Teléfono", correo:"Correo",
+    domicilio_direccion:"Dirección domicilio", domicilio_detalle:"Detalle domicilio", domicilio_ubicacion:"Ubicación domicilio",
+    negocio_direccion:"Dirección negocio", negocio_detalle:"Detalle negocio", negocio_ubicacion:"Ubicación negocio",
+    actividad_economica:"Actividad económica", actividad_inicio:"Inicio actividad",
+    referencia_familiar:"Referencia familiar", referencia_comercial:"Referencia comercial",
+    conyuge:"Cónyuge", bienes_hogar:"Bienes del hogar", bienes_negocio:"Bienes del negocio",
+    capital:"Capital", tasa:"Interés", numero:"Cuotas", plan:"Forma de pago",
+    inicio:"Entrega", primera:"Primer vencimiento", total:"Total", fecha:"Fecha", nota:"Nota", importe:"Importe",
+  };
   function value(key, v) {
     if (v == null || v === "") return "—";
     if (["capital","total","importe"].includes(key)) return money(v);
-    if (["fecha","inicio","primera"].includes(key)) return date(v);
+    if (["fecha","inicio","primera","documento_vencimiento","actividad_inicio"].includes(key)) return date(v);
     if (key === "tasa") return v/100 + "%";
     if (key === "plan") return {single:"Pago único",weekly:"Semanal",fortnight:"Quincenal",monthly:"Mensual"}[v];
     return esc(v);
@@ -1057,7 +1175,7 @@ function audit() {
     if (!values.includes(auditFilters[key])) auditFilters[key]="";
     const options = values.map(v=>{
       const c = clientsById.get(v);
-      const text = key==="cliente" && c ? c.nombre+" · "+c.documento : key==="prestamo" ? "#"+v : v;
+      const text = key==="cliente" && c ? c.nombre+" · "+c.documento : key==="prestamo" ? "Préstamo del " + date(loans.get(v)?.inicio || "") : v;
       return `<option value="${esc(v)}" ${auditFilters[key]===v?"selected":""}>${esc(text)}</option>`;
     });
     return `<label>${label}<select name="${key}" ${values.length?"":"disabled"}><option value="">${key==="accion"?"Todas":"Todos"}</option>${options.join("")}</select></label>`;
@@ -1066,13 +1184,13 @@ function audit() {
   const feed = filtered.map(({x,cliente,prestamo,accion,tipo})=>{
     const c = clientsById.get(cliente);
     const who = x.usuario || (x.puesto ? "Prestamista "+x.puesto : "Administración");
-    const related = [tipo+(x.registro?" #"+x.registro:""),x.tabla==="cartera_pagos" && prestamo ? "Préstamo #"+prestamo : "", c?.nombre].filter(Boolean);
+    const related = [tipo, x.tabla==="cartera_pagos" && prestamo ? "Préstamo del " + date(loans.get(prestamo)?.inicio || "") : "", c?.nombre].filter(Boolean);
     return `<li><span class="avatar">${icon(({Cliente:"clientes",Pago:"pagos",Préstamo:"inicio",Acceso:"perfil"})[tipo] || "auditoria")}</span>
       <div><b>${esc(related.join(" · "))}</b><small>${esc(who)} · ${stamp(x.momento,true,true)}</small>
       ${changeSummary(x.correccion)}</div><span class="badge ${accion==="Anulación" || accion==="Baja" ? "Atrasado":"Activo"}">${accion}</span></li>`;
   }).join("");
   return `<section class="panel audit-panel"><div class="heading row"><div><h2>Actividad reciente</h2>
-    <small>Últimos 100 cambios · Hora de Bolivia</small></div>
+    <small>Últimos 100 cambios</small></div>
     ${rows.length ? btn("reset-audit","Limpiar filtros","","link"):""}</div>
     ${rows.length ? `<div class="audit-filters">${filters.join("")}</div>` : ""}
     ${feed ? `<ol class="activity-feed">${feed}</ol>` : rows.length ? blank("Sin coincidencias","Prueba con otros filtros.") :
@@ -1136,6 +1254,8 @@ function render() {
         if (!wasActive) col.classList.add("active");
       };
     }
+    main.querySelectorAll("[data-w]").forEach(el => { el.style.width = el.dataset.w + "%"; });
+    main.querySelectorAll("[data-h]").forEach(el => { el.style.height = el.dataset.h + "%"; });
     const deadlines = q(".deadlines");
     deadlines.onclick = event => {
       const tab = event.target.closest("[data-due]");
@@ -1150,11 +1270,6 @@ function render() {
   if (page === "perfil") return myProfile();
   if (page === "ajustes") {
     settings();
-    const panels = main.querySelectorAll(".prefs");
-    const group = document.createElement("div");
-    group.className = "settings-grid";
-    group.append(...panels);
-    main.append(group);
     return;
   }
   if (page === "auditoria") {
@@ -1379,12 +1494,12 @@ function kardex(c, loan) {
     const safeName = c.nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || c.id;
     const tag = id ? `prestamo-${id}` : loan ? `prestamo-${loan.id}` : safeName;
     downloadXlsx(`kardex-${tag}-${data.hoy || "export"}.xlsx`,
-      id ? `Kardex #${id}` : loan ? `Kardex #${loan.id}` : "Kardex",
+      id ? `Kardex · ${date(data.prestamos.find(l => l.id === id)?.inicio || "")}` : loan ? `Kardex · ${date(loan.inicio)}` : "Kardex",
       ["Fecha", "Préstamo", "Movimiento", "Nota", "Monto (BOB)", "Capital (BOB)", "Interés (BOB)", "Saldo del préstamo (BOB)"],
       visible.map(x => [
         date(x.fecha),
         "#" + x.prestamo,
-        x.id ? (x.balance ? "Abono #" : "Pago final #") + x.id : "Desembolso",
+        x.id ? (x.balance ? "Abono" : "Pago final") : "Desembolso",
         x.nota || (x.id ? "" : "Interés pactado"),
         { type: "money", v: x.importe / 100 },
         { type: "money", v: x.principal / 100 },
@@ -1409,8 +1524,8 @@ function kardex(c, loan) {
           <thead><tr><th>Fecha</th><th>Préstamo</th><th>Movimiento</th><th>Monto</th><th>Capital</th><th>Interés</th><th>Saldo</th></tr></thead>
           <tbody>${visible.map(x => `<tr>
             <td>${date(x.fecha)}</td>
-            <td>#${x.prestamo}</td>
-            <td>${x.id ? (x.balance ? "Abono" : "Pago final") + " #" + x.id + (x.nota ? " · " + esc(x.nota) : "") : "Desembolso"}</td>
+            <td>${date(data.prestamos.find(l => l.id === x.prestamo)?.inicio || x.fecha)}</td>
+            <td>${x.id ? (x.balance ? "Abono" : "Pago final") + (x.nota ? " · " + esc(x.nota) : "") : "Desembolso"}</td>
             <td>${money(x.importe)}</td>
             <td>${money(x.principal)}</td>
             <td>${money(x.interest)}${x.id ? "" : " (Pactado)"}</td>
@@ -1429,8 +1544,8 @@ function kardex(c, loan) {
       : `<h3>Saldo pendiente · ${money(sum(selected, "saldo"))}</h3>` +
         table("Fecha|Préstamo|Movimiento|Monto|Capital|Interés|Saldo del préstamo",
           visible.map(x => [
-            date(x.fecha), btn("ver", "#" + x.prestamo, x.prestamo, "link"),
-            x.id ? (x.balance ? "Abono" : "Pago final") + " #" + x.id +
+            date(x.fecha), btn("ver", date(data.prestamos.find(l => l.id === x.prestamo)?.inicio || x.fecha), x.prestamo, "link"),
+            x.id ? (x.balance ? "Abono" : "Pago final") +
               (x.nota ? `<small>${esc(x.nota)}</small>` : "") : "Desembolso",
             money(x.importe), money(x.principal),
             money(x.interest) + (x.id ? "" : "<small>Pactado</small>"),
@@ -1484,6 +1599,185 @@ const input = (
   attrs = 'required maxlength="120"',
 ) => `<label>${title}<input name="${name}" type="${type}" ${attrs}></label>`;
 const amount = 'required min="0.01" step="0.01"';
+const MESES_ES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+];
+const DIAS_ES = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"];
+let activeCalClose = null;
+
+function openMoralbaCalendar(anchorEl, picker, onPick) {
+  if (activeCalClose) activeCalClose();
+  const host = picker.closest("dialog") || document.body;
+  const isoNow = data?.hoy || new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
+  const minIso = picker.min || "1900-01-01";
+  const maxIso = picker.max || "2100-12-31";
+  const parse = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s.split("-").map(Number) : null);
+  const fmt = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const initial = parse(picker.value) || parse(isoNow);
+  let viewY = initial[0];
+  let viewM = initial[1];
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "mcal-backdrop";
+  const pop = document.createElement("div");
+  pop.className = "mcal-pop";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Seleccionar fecha");
+
+  const minY = Math.max(1900, Number(minIso.slice(0, 4)));
+  const maxY = Math.min(2100, Number(maxIso.slice(0, 4)));
+  const yearStart = Math.max(minY, Math.min(viewY - 15, Number(isoNow.slice(0, 4)) - 50));
+  const yearEnd = Math.min(maxY, Math.max(viewY + 15, Number(isoNow.slice(0, 4)) + 25));
+
+  const renderCal = () => {
+    const first = new Date(Date.UTC(viewY, viewM - 1, 1));
+    const offset = (first.getUTCDay() + 6) % 7; // Lunes = 0
+    const daysInMonth = new Date(Date.UTC(viewY, viewM, 0)).getUTCDate();
+    const daysPrev = new Date(Date.UTC(viewY, viewM - 1, 0)).getUTCDate();
+
+    const monthOpts = MESES_ES.map((name, i) =>
+      `<option value="${i + 1}"${i + 1 === viewM ? " selected" : ""}>${name}</option>`
+    ).join("");
+    const yLo = Math.min(yearStart, viewY);
+    const yHi = Math.max(yearEnd, viewY);
+    let yearOpts = "";
+    for (let y = yLo; y <= yHi; y++) {
+      yearOpts += `<option value="${y}"${y === viewY ? " selected" : ""}>${y}</option>`;
+    }
+
+    let cells = "";
+    for (let i = offset - 1; i >= 0; i--) {
+      const d = daysPrev - i;
+      const m = viewM === 1 ? 12 : viewM - 1;
+      const y = viewM === 1 ? viewY - 1 : viewY;
+      const iso = fmt(y, m, d);
+      const dis = iso < minIso || iso > maxIso;
+      cells += `<button type="button" class="mcal-day is-out" data-iso="${iso}"${dis ? " disabled" : ""}>${d}</button>`;
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = fmt(viewY, viewM, d);
+      const dis = iso < minIso || iso > maxIso;
+      const cls = [
+        "mcal-day",
+        iso === picker.value ? "is-sel" : "",
+        iso === isoNow ? "is-today" : "",
+      ].filter(Boolean).join(" ");
+      cells += `<button type="button" class="${cls}" data-iso="${iso}"${dis ? " disabled" : ""}>${d}</button>`;
+    }
+    const total = offset + daysInMonth;
+    const rem = total % 7 === 0 ? 0 : 7 - (total % 7);
+    for (let d = 1; d <= rem; d++) {
+      const m = viewM === 12 ? 1 : viewM + 1;
+      const y = viewM === 12 ? viewY + 1 : viewY;
+      const iso = fmt(y, m, d);
+      const dis = iso < minIso || iso > maxIso;
+      cells += `<button type="button" class="mcal-day is-out" data-iso="${iso}"${dis ? " disabled" : ""}>${d}</button>`;
+    }
+
+    const todayDis = isoNow < minIso || isoNow > maxIso;
+    pop.innerHTML = `
+      <div class="mcal-head">
+        <button type="button" class="mcal-nav" data-mcal="prev" aria-label="Mes anterior">‹</button>
+        <div class="mcal-selects">
+          <select data-mcal="month" aria-label="Mes">${monthOpts}</select>
+          <select data-mcal="year" aria-label="Año">${yearOpts}</select>
+        </div>
+        <button type="button" class="mcal-nav" data-mcal="next" aria-label="Mes siguiente">›</button>
+      </div>
+      <div class="mcal-week">${DIAS_ES.map((d) => `<span>${d}</span>`).join("")}</div>
+      <div class="mcal-grid">${cells}</div>
+      <div class="mcal-foot">
+        <button type="button" class="mcal-clear" data-mcal="clear">Borrar</button>
+        <button type="button" class="mcal-today" data-mcal="today"${todayDis ? " disabled" : ""}>Hoy</button>
+      </div>`;
+  };
+
+  const position = () => {
+    if (window.innerWidth <= 640) {
+      pop.style.left = "";
+      pop.style.top = "";
+      return;
+    }
+    const r = anchorEl.getBoundingClientRect();
+    const pw = 304;
+    const ph = pop.offsetHeight || 346;
+    let left = r.right - pw;
+    if (left < 12) left = Math.max(12, r.left);
+    if (left + pw > window.innerWidth - 12) left = window.innerWidth - pw - 12;
+    let top = r.bottom + 8;
+    if (top + ph > window.innerHeight - 12) {
+      const above = r.top - ph - 8;
+      top = above >= 12 ? above : Math.max(12, window.innerHeight - ph - 12);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  };
+
+  const close = () => {
+    document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("resize", position);
+    backdrop.remove();
+    pop.remove();
+    if (activeCalClose === close) activeCalClose = null;
+  };
+  const onKey = (ev) => {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      ev.preventDefault();
+      close();
+    }
+  };
+  activeCalClose = close;
+
+  pop.addEventListener("change", (ev) => {
+    if (ev.target.dataset.mcal === "month") {
+      viewM = Number(ev.target.value);
+      renderCal();
+    } else if (ev.target.dataset.mcal === "year") {
+      viewY = Number(ev.target.value);
+      renderCal();
+    }
+  });
+  pop.addEventListener("click", (ev) => {
+    const act = ev.target.closest("[data-mcal]")?.dataset.mcal;
+    if (act === "prev") {
+      viewM -= 1;
+      if (viewM < 1) { viewM = 12; viewY -= 1; }
+      renderCal();
+      return;
+    }
+    if (act === "next") {
+      viewM += 1;
+      if (viewM > 12) { viewM = 1; viewY += 1; }
+      renderCal();
+      return;
+    }
+    if (act === "clear") {
+      onPick("");
+      close();
+      return;
+    }
+    if (act === "today") {
+      onPick(isoNow);
+      close();
+      return;
+    }
+    const dayBtn = ev.target.closest("[data-iso]");
+    if (dayBtn && !dayBtn.disabled) {
+      onPick(dayBtn.dataset.iso);
+      close();
+    }
+  });
+  backdrop.onclick = close;
+
+  renderCal();
+  host.append(backdrop, pop);
+  position();
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("resize", position);
+}
+
 // El selector conserva el valor ISO para FormData y los cálculos.
 function dateField(picker) {
   const label = picker.parentElement;
@@ -1492,18 +1786,25 @@ function dateField(picker) {
   label.replaceWith(box);
   box.append(label);
   const text = document.createElement("input");
+  text.type = "text";
   text.placeholder = "DD/MM/AAAA";
   text.inputMode = "numeric";
   text.autocomplete = "off";
   text.required = picker.required;
   picker.required = false;
+  picker.classList.add("sr-date-value");
+  picker.tabIndex = -1;
+  picker.setAttribute("aria-hidden", "true");
   picker.replaceWith(text);
-  const icon = document.createElement("span");
-  icon.className = "date-picker";
-  icon.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2v6m10-6v6M3 11h18"/></svg>';
-  picker.setAttribute("aria-label", "Abrir calendario de " + label.textContent);
-  icon.append(picker);
-  box.append(icon);
+  box.append(picker);
+
+  const calBtn = document.createElement("button");
+  calBtn.type = "button";
+  calBtn.className = "date-picker date-btn";
+  calBtn.setAttribute("aria-label", "Abrir calendario de " + label.textContent);
+  calBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2v6m10-6v6M3 11h18"/></svg>';
+  box.append(calBtn);
+
   const sync = () => {
     text.value = picker.value ? date(picker.value) : "";
     text.setCustomValidity("");
@@ -1512,13 +1813,18 @@ function dateField(picker) {
   picker.oninput = sync;
   picker.onchange = () => {
     sync();
-    picker.form.oninput?.();
+    picker.form?.oninput?.();
   };
-  picker.onclick = (event) => {
-    if (picker.showPicker && navigator.userActivation?.isActive) {
-      picker.showPicker();
-      event.preventDefault();
-    }
+  calBtn.onclick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openMoralbaCalendar(box, picker, (iso) => {
+      picker.value = iso;
+      sync();
+      picker.dispatchEvent(new Event("input", { bubbles: true }));
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      picker.form?.oninput?.();
+    });
   };
   text.oninput = () => {
     const pos = text.selectionStart;
@@ -1531,8 +1837,13 @@ function dateField(picker) {
       const cursor = count + Number(count > 2) + Number(count > 4);
       text.setSelectionRange(cursor,cursor);
     }
+    const prevPickerVal = picker.value;
     picker.value = digits.length === 8
       ? [digits.slice(4),digits.slice(2,4),digits.slice(0,2)].join("-") : "";
+    if (picker.value !== prevPickerVal) {
+      picker.dispatchEvent(new Event("input", { bubbles: true }));
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    }
     text.setCustomValidity(!picker.value ? "Ingresa una fecha válida en formato DD/MM/AAAA."
       : picker.validity.rangeOverflow ? "La fecha máxima es " + date(picker.max) + "."
       : picker.validity.rangeUnderflow ? "La fecha mínima es " + date(picker.min) + "." : "");
@@ -1631,14 +1942,236 @@ function form(title, path, html, id, record = null, cancel = false) {
     }
   }
   current.querySelectorAll('input[type=date]').forEach(dateField);
+  const todayIso = data?.hoy || "";
+  if (path === "clientes") {
+    current.classList.add("client-form");
+    const actInicio = current.elements.actividad_inicio;
+    if (actInicio && todayIso) actInicio.max = todayIso;
+    const submitBtn = current.querySelector("[type=submit]");
+    if (submitBtn && !record) submitBtn.textContent = "Guardar cliente";
+  }
   const validarCorreoCliente = path === "clientes"
     ? validateEmailField(current.elements.correo, current.elements.correo.closest(".client-field"), {
         bloquearTypo: true,
         verificarDominio: true,
-        opcional: true,
+        opcional: false,
       })
     : null;
-  const validar = path === "clientes" ? validarFormularioCliente(current, { customEmailValidator: true }) : null;
+  if (path === "clientes") {
+    const mailInput = current.elements.correo;
+    const notifyWrap = current.querySelector("#client-notify-wrap");
+    const notifyText = current.querySelector("#client-notify-text");
+    const originalMail = String(record?.correo || "").trim().toLowerCase();
+    const syncClientNotify = () => {
+      if (!notifyWrap || !notifyText) return;
+      const val = mailInput.value.trim();
+      const normalized = val.toLowerCase();
+      const shouldShow = record ? Boolean(val && normalized !== originalMail) : Boolean(val);
+      notifyWrap.hidden = !shouldShow;
+      if (shouldShow) {
+        notifyText.innerHTML = `${record ? "Enviar correo de confirmación a" : "Enviar correo de bienvenida a"} <strong>${esc(val)}</strong>`;
+      }
+    };
+    mailInput.addEventListener("input", syncClientNotify);
+    mailInput.addEventListener("change", syncClientNotify);
+    syncClientNotify();
+    for (const key of ["domicilio_ubicacion", "negocio_ubicacion"]) {
+      const input = current.elements[key];
+      const preview = current.querySelector(`[data-map-preview="${key}"]`);
+      const pickBtn = current.querySelector(`[data-map-pick="${key}"]`);
+      const clearBtn = current.querySelector(`[data-map-clear="${key}"]`);
+      if (!input || !preview) continue;
+      const syncMap = () => {
+        const parsed = parsearUbicacionMaps ? parsearUbicacionMaps(input.value) : null;
+        preview.hidden = !parsed;
+        if (clearBtn) clearBtn.hidden = !input.value.trim();
+        if (pickBtn) {
+          const sp = pickBtn.querySelector("span");
+          if (sp) sp.textContent = parsed ? "Cambiar en el mapa" : "Seleccionar en el mapa";
+        }
+        if (parsed) preview.href = parsed.url;
+        else preview.removeAttribute("href");
+      };
+      input.addEventListener("input", syncMap);
+      input.addEventListener("change", syncMap);
+      syncMap();
+      if (pickBtn) {
+        pickBtn.onclick = () => {
+          const titulo = key === "domicilio_ubicacion"
+            ? "Ubicación del domicilio"
+            : "Ubicación del negocio";
+          abrirSelectorMapa?.({
+            inicial: input.value,
+            titulo,
+            alConfirmar: (coords) => {
+              input.value = coords;
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              input.dispatchEvent(new Event("change", { bubbles: true }));
+            },
+          });
+        };
+      }
+      if (clearBtn) {
+        clearBtn.onclick = () => {
+          input.value = "";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+      }
+    }
+    // Lista desplegable con búsqueda y texto libre para Actividad económica.
+    const actInput = current.elements.actividad_economica;
+    const actList = current.querySelector('[data-combo-list="actividad_economica"]');
+    if (actInput && actList && Array.isArray(actividadesSugeridas)) {
+      const normAct = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      const closeAct = () => {
+        actList.hidden = true;
+        actInput.setAttribute("aria-expanded", "false");
+      };
+      const renderAct = (query = "") => {
+        const needle = normAct(query);
+        const matches = needle
+          ? actividadesSugeridas.filter((item) => normAct(item).includes(needle))
+          : actividadesSugeridas;
+        if (!matches.length) {
+          actList.innerHTML = `<div class="combo-empty">Usar texto personalizado: <strong>${esc(query.trim())}</strong></div>`;
+        } else {
+          actList.innerHTML = matches.map((item) =>
+            `<button type="button" class="combo-item" role="option" data-combo-val="${esc(item)}">${esc(item)}</button>`
+          ).join("");
+        }
+        actList.hidden = false;
+        actInput.setAttribute("aria-expanded", "true");
+      };
+      actInput.addEventListener("focus", () => renderAct(actInput.value));
+      actInput.addEventListener("input", () => renderAct(actInput.value));
+      actInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          closeAct();
+        }
+      });
+      actInput.addEventListener("blur", () => {
+        setTimeout(closeAct, 160);
+      });
+      actList.addEventListener("pointerdown", (e) => {
+        const btn = e.target.closest("[data-combo-val]");
+        if (!btn) return;
+        e.preventDefault();
+        actInput.value = btn.dataset.comboVal;
+        actInput.dispatchEvent(new Event("input", { bubbles: true }));
+        actInput.dispatchEvent(new Event("change", { bubbles: true }));
+        closeAct();
+      });
+    }
+  }
+  const validar = path === "clientes"
+    ? validarFormularioCliente(current, { customEmailValidator: true, hoy: todayIso || null })
+    : null;
+  let irAPasoCliente = null;
+  if (path === "clientes") {
+    const pages = [...current.querySelectorAll(".client-section")];
+    const notifyWrap = current.querySelector("#client-notify-wrap");
+    const motivoLabel = record ? current.elements.motivo?.closest("label") : null;
+    const lastSection = pages.at(-1);
+    if (lastSection) {
+      if (notifyWrap) lastSection.append(notifyWrap);
+      if (motivoLabel) lastSection.append(motivoLabel);
+    }
+    const stepper = document.createElement("div");
+    stepper.className = "cw-stepper wide";
+    const meta = document.createElement("div");
+    meta.className = "cw-meta";
+    meta.innerHTML = `<span class="cw-count">Paso 1 de ${pages.length}</span><small><span class="req-mark" aria-hidden="true">*</span> Obligatorios</small>`;
+    const bar = document.createElement("div");
+    bar.className = "cw-track";
+    const fill = document.createElement("i");
+    bar.append(fill);
+    const tabs = document.createElement("div");
+    tabs.className = "cw-tabs";
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Pasos del registro de cliente");
+    tabs.innerHTML = pages.map((sec, i) =>
+      `<button type="button" role="tab" class="cw-tab" data-cw-step="${i}"><b>${i + 1}</b><span>${esc(sec.dataset.stepTitle || `Paso ${i + 1}`)}</span></button>`
+    ).join("");
+    stepper.append(meta, bar, tabs);
+    current.prepend(stepper);
+
+    const submitBtn = current.querySelector("[type=submit]");
+    const footer = document.createElement("div");
+    footer.className = "client-form-footer wide";
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "cw-back";
+    backBtn.textContent = "Atrás";
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "primary cw-next";
+    nextBtn.textContent = "Continuar";
+    footer.append(backBtn, nextBtn, submitBtn);
+    current.append(footer);
+
+    let step = 0;
+    const countEl = meta.querySelector(".cw-count");
+    const tabBtns = [...tabs.querySelectorAll(".cw-tab")];
+
+    const showStep = (idx, focusHead = false) => {
+      step = Math.max(0, Math.min(pages.length - 1, idx));
+      pages.forEach((sec, i) => { sec.hidden = i !== step; });
+      tabBtns.forEach((b, i) => {
+        b.classList.toggle("is-active", i === step);
+        b.classList.toggle("is-done", i < step);
+        b.setAttribute("aria-selected", String(i === step));
+      });
+      countEl.textContent = `Paso ${step + 1} de ${pages.length}`;
+      fill.style.width = `${((step + 1) / pages.length) * 100}%`;
+      backBtn.textContent = step === 0 ? "Cancelar" : "Atrás";
+      const isLast = step === pages.length - 1;
+      nextBtn.hidden = isLast;
+      submitBtn.hidden = !isLast;
+      dlg.scrollTop = 0;
+      if (focusHead) pages[step].querySelector("h3")?.focus?.({ preventScroll: true });
+    };
+
+    const validateCurrentStep = () => {
+      const sec = pages[step];
+      const secRes = validar.enSeccion(sec);
+      const emailInside = sec.contains(current.elements.correo);
+      const emailOk = !emailInside || !validarCorreoCliente || validarCorreoCliente();
+      if (!secRes.ok) return false;
+      if (!emailOk) {
+        current.elements.correo.focus();
+        return false;
+      }
+      return true;
+    };
+
+    backBtn.onclick = () => {
+      if (step === 0) dlg.close();
+      else showStep(step - 1, true);
+    };
+    nextBtn.onclick = () => {
+      if (!validateCurrentStep()) return;
+      showStep(step + 1, true);
+    };
+    tabBtns.forEach((b) => {
+      b.onclick = () => {
+        const target = Number(b.dataset.cwStep);
+        if (target === step) return;
+        if (target < step) return showStep(target, true);
+        while (step < target) {
+          if (!validateCurrentStep()) return;
+          showStep(step + 1, false);
+        }
+      };
+    });
+
+    irAPasoCliente = (secEl) => {
+      const idx = pages.indexOf(secEl);
+      if (idx >= 0) showStep(idx, false);
+    };
+    showStep(0, false);
+  }
   let saving = false;
   current.onsubmit = async (e) => {
     e.preventDefault();
@@ -1646,7 +2179,19 @@ function form(title, path, html, id, record = null, cancel = false) {
     const submit = f.querySelector("[type=submit]");
     const alert = f.querySelector("aside");
     if (saving || submit.disabled) return;
-    if (validar && (!validar() || (validarCorreoCliente && !validarCorreoCliente()))) return;
+    if (validar) {
+      const badSec = validar.firstInvalidSection?.();
+      if (badSec) {
+        irAPasoCliente?.(badSec);
+        validar.enSeccion(badSec);
+        return;
+      }
+      if (validarCorreoCliente && !validarCorreoCliente()) {
+        irAPasoCliente?.(current.elements.correo.closest(".client-section"));
+        current.elements.correo.focus();
+        return;
+      }
+    }
     const fields = Object.fromEntries(new FormData(f));
     if (record) {
       if (!fields.motivo.trim()) {
@@ -1666,7 +2211,7 @@ function form(title, path, html, id, record = null, cancel = false) {
         submit.disabled = true;
         const ok = await askConfirm({
           title: "¿Registrar pago repetido?",
-          message: `Ya hay un pago de ${money(amount)} del ${date(fields.fecha)} en el préstamo #${id}. ¿Deseas registrar otro abono distinto por el mismo monto?`,
+          message: `Ya hay un pago de ${money(amount)} del ${date(fields.fecha)} en este préstamo. ¿Deseas registrar otro abono distinto por el mismo monto?`,
           acceptLabel: "Registrar igual",
           iconKey: "pagos",
         });
@@ -1750,7 +2295,12 @@ function form(title, path, html, id, record = null, cancel = false) {
       const notice = emailToast(path, result.correo);
       if (notice) showToast(notice, toastTone(result.correo), 4600);
     } else {
-      showToast(path === "ajustes" ? "Parámetros guardados" : "Cliente registrado", "success", 2800);
+      const notice = emailToast(path, result.correo);
+      showToast(
+        notice || (path === "ajustes" ? "Parámetros guardados" : "Cliente registrado"),
+        toastTone(result.correo),
+        notice ? 4600 : 2800,
+      );
     }
   };
 }
@@ -1758,10 +2308,22 @@ document.onclick = (e) => {
   if(e.target.closest(".theme-switch")){
     manualTheme=document.documentElement.dataset.theme==="dark"?"light":"dark"
     try{localStorage.setItem(themeKey,manualTheme)}catch{}
-    applyTheme()
-    q(".theme-switch").focus({preventScroll:true})
+    const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches
+    if(document.startViewTransition && !reduce){
+      const root=document.documentElement
+      root.classList.add("theme-wipe")
+      const vt=document.startViewTransition(()=>{
+        applyTheme()
+        q(".theme-switch")?.focus({preventScroll:true})
+      })
+      vt.finished.finally(()=>root.classList.remove("theme-wipe"))
+    }else{
+      applyTheme()
+      q(".theme-switch")?.focus({preventScroll:true})
+    }
     return
   }
+  if (e.target.closest("[data-close-dialog]")) { dlg.close(); return; }
   const b = e.target.closest("[data-a]");
   if (!b || !data) return;
   const a = b.dataset.a,
@@ -1769,9 +2331,20 @@ document.onclick = (e) => {
     p = data.prestamos.find((x) => x.id === id),
     today = data.hoy;
   if (canOpen(a)) return navigate(a);
-  if (a === "elegir" && !data.prestamos.some(l => l.saldo))
-    return modal("Registrar pago",`<p>No hay préstamos con saldo pendiente.</p>
-      ${btn(data.clientes.length?"crear":"nuevo",data.clientes.length?"Nuevo préstamo":"Agregar cliente","","primary")}`);
+  if (a === "elegir" && !data.prestamos.some(l => l.saldo)) {
+    const hasClients = data.clientes.length > 0;
+    return modal("Registrar pago", `<div class="dialog-empty">
+      <span class="dialog-empty-icon">${icon("pagos")}</span>
+      <h3>No hay préstamos por cobrar</h3>
+      <p>${hasClients
+        ? "Todos los préstamos están al día o aún no registraste ninguno. Crea un nuevo préstamo para poder cobrar sus cuotas."
+        : "Primero registra un cliente para poder crear un préstamo y comenzar a registrar pagos."}</p>
+      <div class="dialog-empty-actions">
+        <button type="button" data-close-dialog>Cerrar</button>
+        ${btn(hasClients ? "crear" : "nuevo", hasClients ? "Nuevo préstamo" : "Agregar cliente", "", "primary")}
+      </div>
+    </div>`);
+  }
   if (a === "elegir")
     return modal(
       "Registrar pago",
@@ -1808,12 +2381,18 @@ document.onclick = (e) => {
   if (a === "exportar-csv") return exportViewCsv();
   if (a === "imprimir-cliente") return printClientStatement(client(id));
   if (a === "imprimir-prestamo") return printLoanStatement(p);
-  if (a === "editar-cliente") return form("Editar cliente","clientes",camposCliente,id,client(id));
+  if (a === "editar-cliente") return form("Editar cliente","clientes",camposCliente + '<label class="wide notify-option notify-check" id="client-notify-wrap" hidden><input type="checkbox" name="notificar" checked><span id="client-notify-text"></span></label>',id,client(id));
   if (a.startsWith("anular-") && data.puesto !== 1) return;
   if (a === "anular-prestamo") {
-    if (p.pagos.length) return modal("Préstamo con pagos",
-      `<p>Este préstamo tiene pagos vigentes por ${money(p.abonado)}. Revisa cada pago antes de anularlo.</p>${btn("ver","Volver al préstamo",id)}`);
-    return form("Anular préstamo #" + id,"prestamos",
+    if (p.pagos.length) return modal("Préstamo con pagos", `<div class="dialog-empty warn">
+      <span class="dialog-empty-icon">${icon("auditoria")}</span>
+      <h3>Este préstamo tiene pagos vigentes</h3>
+      <p>Se registraron abonos por <strong>${money(p.abonado)}</strong>. Revisa y anula primero cada pago antes de anular el préstamo.</p>
+      <div class="dialog-empty-actions">
+        ${btn("ver", "Volver al préstamo", id, "primary")}
+      </div>
+    </div>`);
+    return form("Anular préstamo · " + date(p.inicio),"prestamos",
       `<p>${esc(client(p.cliente).nombre)} · Capital ${money(p.capital)}. Se retirará del saldo por cobrar un total de ${money(p.total)}. El historial quedará en Auditoría.</p>` +
       notifyOptionHtml(client(p.cliente), "Enviar constancia de anulación por correo"),id,p,true);
   }
@@ -1821,11 +2400,11 @@ document.onclick = (e) => {
     const loan = data.prestamos.find(l => l.pagos.some(x => x.id === id));
     const receipt = loan.pagos.find(x => x.id === id);
     const available = loan.saldo + receipt.importe;
-    const description = `<p>${esc(client(loan.cliente).nombre)} · Préstamo #${loan.id}<br>Pago de ${money(receipt.importe)} del ${date(receipt.fecha)}</p>`;
-    if (a === "anular-pago") return form("Anular pago #" + id,"pagos",
+    const description = `<p>${esc(client(loan.cliente).nombre)} · Préstamo del ${date(loan.inicio)}<br>Pago de ${money(receipt.importe)} del ${date(receipt.fecha)}</p>`;
+    if (a === "anular-pago") return form("Anular pago · " + date(receipt.fecha),"pagos",
       description + `<p>El saldo pendiente pasará de ${money(loan.saldo)} a ${money(available)}. La anulación quedará en Auditoría.</p>` +
       notifyOptionHtml(client(loan.cliente), "Enviar constancia de anulación por correo"),loan.id,receipt,true);
-    form("Editar pago #" + id,"pagos",description +
+    form("Editar pago · " + date(receipt.fecha),"pagos",description +
       input("Importe (BOB)","importe","number",amount + ` max="${available/100}"`) +
       input("Fecha","fecha","date",`required min="${loan.inicio}" max="${today}"`) +
       '<label class="wide">Nota (opcional)<input name="nota" maxlength="240"></label><p id="balance-preview" aria-live="polite"></p>' +
@@ -1846,12 +2425,13 @@ document.onclick = (e) => {
       (a === "crear"
         ? "<p>Primero registra al cliente del préstamo.</p>"
         : "") +
-        camposCliente,
+        camposCliente +
+        '<label class="wide notify-option notify-check" id="client-notify-wrap" hidden><input type="checkbox" name="notificar" checked><span id="client-notify-text"></span></label>',
     );
   if (a === "crear" || a === "editar-prestamo") {
     const editing = a === "editar-prestamo";
     form(
-      editing ? "Editar préstamo #" + id : "Nuevo préstamo",
+      editing ? "Editar préstamo · " + date(p.inicio) : "Nuevo préstamo",
       "prestamos",
       '<section class="loan-section wide"><h3 tabindex="-1">Selecciona al cliente</h3>' +
       (editing ? `<p>Cliente · ${esc(client(p.cliente).nombre)}</p>` : `<div class="wide client-search">
@@ -1873,6 +2453,7 @@ document.onclick = (e) => {
         '</section><section class="loan-section wide"><h3 tabindex="-1">Fechas y cuotas</h3>' +
         '<label><span id="due">Fecha de pago acordada</span><input type="date" name="primera" required></label>' +
         '<label hidden id="count">Número de cuotas<input type="number" name="numero" required min="1" max="360" value="1"></label>' +
+        '<div id="auto-due-note" class="auto-due-note wide" hidden></div>' +
         '<div id="dates" class="wide"></div></section>' +
         (editing ? "" : '<section class="loan-section wide"><h3 tabindex="-1">Revisa antes de guardar</h3><dl class="loan-review wide"></dl></section>') +
         '<p id="total" aria-live="polite"></p>',
@@ -1886,6 +2467,62 @@ document.onclick = (e) => {
       f.plan.value = data.ajustes?.plan || "single";
       f.tasa.value = (data.ajustes?.tasa_inicial ?? 0) / 100;
     }
+    // Cálculo automático de la primera fecha de cobro según la frecuencia elegida.
+    let autoFirst = !editing;
+    let lastAutoInicio = "";
+    let lastAutoPlan = "";
+    const autoNote = q("#auto-due-note");
+    const firstDueHint = (planVal) => ({
+      weekly: "+7 días (semanal)",
+      fortnight: "+15 días (quincenal)",
+      monthly: "+1 mes (mensual)",
+      single: "+1 mes (pago único)",
+    })[planVal] || "+1 mes";
+    const calcFirstDue = (inicioVal, planVal) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(inicioVal || "")) return "";
+      if (planVal === "weekly") return addDays(inicioVal, 7);
+      if (planVal === "fortnight") return addDays(inicioVal, 15);
+      return dueDate(inicioVal, 1, "monthly");
+    };
+    const setFirstDueValue = (iso) => {
+      f.primera.value = iso;
+      f.primera.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const syncAutoNote = () => {
+      if (!autoNote) return;
+      if (editing) {
+        autoNote.hidden = true;
+        return;
+      }
+      const expected = calcFirstDue(f.inicio.value, f.plan.value);
+      if (!expected) {
+        autoNote.hidden = true;
+        return;
+      }
+      autoNote.hidden = false;
+      if (autoFirst && f.primera.value === expected) {
+        autoNote.innerHTML = `<span class="auto-badge">Automático</span> Primer cobro calculado: <strong>${date(expected)}</strong> (${firstDueHint(f.plan.value)})`;
+      } else {
+        autoNote.innerHTML = `Fecha personalizada. <button type="button" class="link auto-reset">Usar ${date(expected)} (${firstDueHint(f.plan.value)})</button>`;
+        autoNote.querySelector(".auto-reset")?.addEventListener("click", () => {
+          autoFirst = true;
+          lastAutoInicio = f.inicio.value;
+          lastAutoPlan = f.plan.value;
+          setFirstDueValue(expected);
+          f.oninput();
+        });
+      }
+    };
+    const firstTextInput = f.primera.closest(".date-field").querySelector("label input");
+    const markManual = () => {
+      if (editing) return;
+      const expected = calcFirstDue(f.inicio.value, f.plan.value);
+      if (f.primera.value && f.primera.value !== expected) autoFirst = false;
+      syncAutoNote();
+    };
+    f.primera.addEventListener("change", markManual);
+    firstTextInput?.addEventListener("input", markManual);
+
     f.oninput = () => {
       const installments = f.plan.value !== "single";
       if (q("#count").hidden === installments) {
@@ -1896,6 +2533,15 @@ document.onclick = (e) => {
           ? "Fecha de la primera cuota"
           : "Fecha de pago acordada";
       }
+      if (!editing && autoFirst && (f.inicio.value !== lastAutoInicio || f.plan.value !== lastAutoPlan)) {
+        const suggested = calcFirstDue(f.inicio.value, f.plan.value);
+        if (suggested) {
+          lastAutoInicio = f.inicio.value;
+          lastAutoPlan = f.plan.value;
+          setFirstDueValue(suggested);
+        }
+      }
+      syncAutoNote();
       const first = f.primera.closest(".date-field").querySelector("label input");
       if (f.primera.value) first.setCustomValidity(
         f.primera.value <= f.inicio.value
@@ -1940,7 +2586,7 @@ document.onclick = (e) => {
   }
   if (a === "pagar")
     form(
-      "Registrar pago · #" + id,
+      "Registrar pago · " + date(p.inicio),
       "pagos",
       `<p><b>${esc(client(p.cliente).nombre)}</b> · Falta pagar ${money(p.saldo)}. Puedes registrar un pago parcial.</p>` +
         input(
@@ -1961,10 +2607,11 @@ document.onclick = (e) => {
       id,
     );
 };
-let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, downloadXlsx;
-Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs")]).then(([module, correo, cliente, excel]) => {
+let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, downloadXlsx, abrirSelectorMapa;
+Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs"), import("/mapa.mjs")]).then(([module, correo, cliente, excel, mapa]) => {
     ({ downloadXlsx } = excel);
-    ({ camposCliente, validarFormularioCliente } = cliente);
+    ({ abrirSelectorMapa } = mapa);
+    ({ camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas } = cliente);
     ({ correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } = correo);
     ({ dueDate, addDays } = module);
     const route = () => {
@@ -1995,21 +2642,34 @@ Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.
 
 function ledgerGraphic() {
   const lines = Array.from(
-    { length: 30 },
+    { length: 28 },
     (_, i) =>
       `<path d="M0 ${255 + i * 3} C190 ${420 + i * 4} 330 ${-60 + i * 10} 610 ${110 + i * 6}"/>`,
   ).join("");
   return `<svg class="ledger" viewBox="0 0 600 420" fill="none" aria-hidden="true">
- <g stroke="#61dace" stroke-opacity=".25">${lines}</g>
- <g transform="rotate(-12 307 207)"><rect x="170" y="55" width="248" height="306" rx="26" fill="#13616d" stroke="#2a9a9a"/></g>
- <g transform="rotate(7 316 202)">
- <rect x="197" y="46" width="244" height="301" rx="23" fill="#f7f9fa"/>
- <rect x="226" y="77" width="47" height="47" rx="13" fill="#006d70"/>
- <path d="M239 112V99m10 13V94m10 18V87" stroke="white" stroke-width="5"/>
- <path d="M292 94h102" stroke="#254d5b" stroke-width="11" stroke-linecap="round"/>
- <path d="M292 111h68M235 157h165" stroke="#bbd2d9" stroke-width="7" stroke-linecap="round"/>
- <g stroke-linecap="round" stroke-width="9" stroke="#c9dae0">${[195, 238, 281].map((y) => `<path d="M271 ${y}h98"/><circle cx="241" cy="${y}" r="13" fill="#e2f5f7" stroke="none"/><path d="M235 ${y}l4 4 8-9" stroke="#006d70" stroke-width="3"/>`).join("")}</g></g>
- <circle cx="421" cy="304" r="57" fill="#0a263c"/><circle cx="421" cy="304" r="49" fill="#4ee4d1"/><path d="m399 304 15 15 30-33" stroke="#0a263c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ <defs>
+   <linearGradient id="m-card-back" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0d6ec2"/><stop offset="100%" stop-color="#062859"/></linearGradient>
+   <linearGradient id="m-bar" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#0d6ec2"/><stop offset="100%" stop-color="#f27c1e"/></linearGradient>
+   <linearGradient id="m-badge" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f5923e"/><stop offset="100%" stop-color="#d85c00"/></linearGradient>
+   <filter id="m-shadow" x="-12%" y="-12%" width="128%" height="132%"><feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#062859" flood-opacity="0.16"/></filter>
+ </defs>
+ <g stroke="#1b82d6" stroke-opacity=".16">${lines}</g>
+ <g transform="rotate(-11 305 206)"><rect x="166" y="52" width="252" height="308" rx="28" fill="url(#m-card-back)" stroke="#2f8edf" stroke-opacity=".55"/></g>
+ <g transform="rotate(6 316 202)" filter="url(#m-shadow)">
+   <rect x="194" y="46" width="250" height="304" rx="24" fill="#ffffff" stroke="#d5e2f0"/>
+   <rect x="224" y="76" width="48" height="48" rx="14" fill="url(#m-card-back)"/>
+   <path d="M238 112V99m10 13V93m10 19V86" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+   <path d="M290 93h108" stroke="#062859" stroke-width="11" stroke-linecap="round"/>
+   <path d="M290 112h66" stroke="#9ab4d2" stroke-width="7" stroke-linecap="round"/>
+   <rect x="226" y="146" width="186" height="10" rx="5" fill="#e6eff8"/>
+   <rect x="226" y="146" width="132" height="10" rx="5" fill="url(#m-bar)"/>
+   <g stroke-linecap="round" stroke-width="9" stroke="#cbd9e8">${[196, 240, 284].map((y, idx) => `<path d="M272 ${y}h${idx === 1 ? 82 : 104}"/><circle cx="242" cy="${y}" r="13" fill="${idx === 2 ? "#fef0e4" : "#e6f2fc"}" stroke="none"/><path d="M236 ${y}l4 4 8-9" stroke="${idx === 2 ? "#ea6a08" : "#0d6ec2"}" stroke-width="3" fill="none"/>`).join("")}</g>
+ </g>
+ <g filter="url(#m-shadow)">
+   <circle cx="424" cy="304" r="56" fill="#062859"/>
+   <circle cx="424" cy="304" r="47" fill="url(#m-badge)"/>
+   <path d="m402 304 15 15 30-33" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ </g>
  </svg>`;
 }
 function presentation() {
@@ -2017,44 +2677,76 @@ function presentation() {
     [
       "clientes",
       "Clientes",
-      "Consulta los datos y el historial de cada persona.",
+      "Fichas completas con ubicación en Google Maps, correo e historial de cada persona.",
     ],
     [
       "inicio",
       "Préstamos",
-      "Revisa el capital, los intereses y las fechas de cada cuota.",
+      "Capital, intereses y cronograma de cuotas claros antes y después de guardar.",
     ],
     [
       "pagos",
       "Pagos",
-      "Registra abonos y comprueba cuánto falta por cobrar en BOB.",
+      "Abonos parciales o totales en BOB con comprobantes automáticos por correo.",
     ],
   ];
+  const checkDot = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
   main.innerHTML = `<section class="welcome-panel">
- <div class="welcome-top">${q("nav strong").outerHTML}<span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Acceso privado</span>${themeButton()}</div>
+ <div class="welcome-top">
+   <strong class="brand-slot"><img class="brand-logo logo-for-light" src="/logo-moralba.png" alt="Préstamos Moralba — Tu mejor elección" width="560" height="350"><img class="brand-logo logo-for-dark" src="/logo-moralba-dark.png" alt="" aria-hidden="true" width="560" height="350"></strong>
+   <span class="private-pill"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Acceso privado</span>
+   ${themeButton()}
+ </div>
  <div class="welcome-hero">
- <div><h1>Tus préstamos,<br><em>en orden.</em></h1>
- <p>Organiza clientes, préstamos y pagos en un solo lugar. Las prestamistas pueden consultar los mismos saldos y vencimientos.</p>
- <a class="enter" href="#acceso">Ingresar ${icon("arrow")}</a></div>
- ${ledgerGraphic()}</div>
- <div class="welcome-features">${sections.map(([key, name, desc]) => `<article><span>${icon(key)}</span><div><h2>${name}</h2><p>${desc}</p></div></article>`).join("")}</div>
+   <div class="hero-copy">
+     <span class="hero-eyebrow"><i aria-hidden="true"></i>Gestión de cartera · Bolivia</span>
+     <h1>Tus préstamos,<br><em>en orden.</em></h1>
+     <p>Organiza clientes, préstamos, pagos y comprobantes en un solo lugar. Las prestamistas comparten los mismos saldos y vencimientos en tiempo real.</p>
+     <div class="hero-cta-row">
+       <a class="enter" href="#acceso">Ingresar ${icon("arrow")}</a>
+       <a class="hero-secondary" href="#steps-title">Cómo funciona</a>
+     </div>
+     <ul class="hero-trust" aria-label="Características principales">
+       <li>${checkDot}Control exacto en BOB</li>
+       <li>${checkDot}Correos automáticos</li>
+       <li>${checkDot}Excel, PDF y Maps</li>
+     </ul>
+   </div>
+   ${ledgerGraphic()}
+ </div>
+ <div class="welcome-features welcome-cards-top">${sections.map(([key, name, desc]) => `<article><span>${icon(key)}</span><div><h2>${name}</h2><p>${desc}</p></div></article>`).join("")}</div>
  </section>
  <section class="guide" aria-labelledby="steps-title">
-   <h2 id="steps-title">Cómo se organizan los préstamos</h2>
-   <ol class="steps">
-     <li><h3>Registra al cliente</h3><p>Busca su nombre o teléfono. Si es la primera vez que le prestan, crea su ficha con el nombre y la cédula de identidad.</p></li>
-     <li><h3>Anota lo acordado</h3><p>Indica el capital en BOB, el interés y la fecha de entrega. Elige un pago único o cuotas y revisa las fechas antes de guardar.</p></li>
-     <li><h3>Registra cada pago</h3><p>Anota el monto y la fecha del abono. Las dos pueden consultar cuánto pagó el cliente y qué saldo queda pendiente.</p></li>
+   <div class="guide-head">
+     <span class="guide-kicker">Flujo simple</span>
+     <h2 id="steps-title">Cómo se organizan los préstamos</h2>
+     <p>Tres pasos claros para llevar el control completo sin hojas sueltas.</p>
+   </div>
+   <ol class="steps pro-steps">
+     <li><h3>Registra al cliente</h3><p>Carga su cédula, vencimiento, domicilio, negocio, correo y ubicación opcional en Google Maps.</p></li>
+     <li><h3>Anota lo acordado</h3><p>Define el capital en BOB, interés y fecha de entrega. Elige pago único o cuotas y revisa el cronograma.</p></li>
+     <li><h3>Registra cada pago</h3><p>Ingresa cada abono y envía su comprobante al instante. Ambas cuentas ven el mismo saldo actualizado.</p></li>
    </ol>
  </section>
  <section class="guide" aria-labelledby="overview-title">
-   <h2 id="overview-title">Todo claro en un solo lugar</h2>
-   <div class="welcome-features">
-     <article><span>${icon("resumen")}</span><div><h3>Capital e interés acordado</h3><p>El total a devolver suma el capital prestado y el interés pactado para ese préstamo.</p></div></article>
-     <article><span>${icon("clock")}</span><div><h3>Fechas de pago y vencimientos</h3><p>Consulta cuándo vence cada cuota y cuáles siguen pendientes o están atrasadas.</p></div></article>
-     <article><span>${icon("auditoria")}</span><div><h3>Abonos y saldo por cobrar</h3><p>En la ficha del cliente puedes revisar el historial de pagos y el saldo de cada préstamo.</p></div></article>
+   <div class="guide-head">
+     <span class="guide-kicker">Transparencia total</span>
+     <h2 id="overview-title">Todo claro en un solo lugar</h2>
    </div>
- </section>`;
+   <div class="welcome-features welcome-cards-bottom">
+     <article><span>${icon("resumen")}</span><div><h3>Capital e interés acordado</h3><p>El total a devolver suma el capital prestado y el interés pactado con cálculo exacto.</p></div></article>
+     <article><span>${icon("clock")}</span><div><h3>Fechas y vencimientos</h3><p>Consulta al instante qué cuotas vencen pronto, cuáles están pendientes o atrasadas.</p></div></article>
+     <article><span>${icon("auditoria")}</span><div><h3>Historial y auditoría</h3><p>Revisa el Kardex por persona, descarga Excel o PDF y consulta cada cambio registrado.</p></div></article>
+   </div>
+ </section>
+ <footer class="welcome-footer">
+   <div class="welcome-footer-brand">
+     <img class="brand-logo logo-for-light" src="/logo-moralba.png" alt="Préstamos Moralba" width="560" height="350">
+     <img class="brand-logo logo-for-dark" src="/logo-moralba-dark.png" alt="" aria-hidden="true" width="560" height="350">
+     <span>Tu mejor elección · Sistema privado de gestión de préstamos</span>
+   </div>
+   <small>Acceso exclusivo para administradoras autorizadas</small>
+ </footer>`;
 }
 function accessCard() {
   const svg = (path) =>
@@ -2089,7 +2781,7 @@ function accessCard() {
   ];
   main.innerHTML = `<section class="login">
   <div class="intro">
-    ${q("nav strong").outerHTML}
+    <strong class="brand-slot"><img class="brand-logo logo-for-light" src="/logo-moralba.png" alt="Préstamos Moralba — Tu mejor elección" width="560" height="350"><img class="brand-logo logo-for-dark" src="/logo-moralba-dark.png" alt="" aria-hidden="true" width="560" height="350"></strong>
     <div class="intro-copy"><span class="eyebrow">GESTIÓN PERSONAL DE PRÉSTAMOS</span>
       <h2>Tus préstamos, <em>ordenados y bajo control</em></h2>
       <p>Las prestamistas pueden organizar clientes, préstamos y pagos en un solo lugar.</p>
@@ -2100,6 +2792,10 @@ function accessCard() {
   <div class="access-side">
     <div class="access-tools"><a href="#" class="back-home">${icon("arrow")} Volver al inicio</a>${themeButton()}</div>
     <div class="access-card">
+      <div class="access-mobile-logo">
+        <img class="brand-logo logo-for-light" src="/logo-moralba.png" alt="Préstamos Moralba — Tu mejor elección" width="560" height="350">
+        <img class="brand-logo logo-for-dark" src="/logo-moralba-dark.png" alt="" aria-hidden="true" width="560" height="350">
+      </div>
       <div class="access-symbol">${keyhole}</div>
       <h1>Te damos la bienvenida</h1>
       <p id="access-help">Si es tu primer ingreso, usa la contraseña temporal.</p>
@@ -2752,8 +3448,8 @@ function printStatement({ title, subtitle, body }) {
   sheet.id = "print-sheet";
   sheet.innerHTML = `
     <div class="print-head">
-      <div class="print-brand">${q("header .brand-mark")?.outerHTML || ""}<div><strong>Préstamos Moralba</strong><span>Estado de cuenta</span></div></div>
-      <div class="print-meta"><div>Emitido: ${stamp(new Date().toISOString(), true, false)}</div><div>Hora de Bolivia</div></div>
+      <div class="print-brand"><img class="brand-mark brand-logo" src="/logo-moralba.png" alt="Préstamos Moralba" width="560" height="350"><div><strong>Préstamos Moralba</strong><span>Estado de cuenta</span></div></div>
+      <div class="print-meta"><div>Emitido: ${stamp(new Date().toISOString(), true, false)}</div></div>
     </div>
     <h1 class="print-title">${esc(title)}</h1>
     <p class="print-sub">${esc(subtitle)}</p>
@@ -2865,6 +3561,8 @@ function emailToast(path, info) {
   if (!info) return "";
   if (info.enviado) {
     const labels = {
+      cliente_bienvenida: "Cliente registrado · Correo de bienvenida enviado.",
+      cliente_correo_actualizado: "Cliente actualizado · Correo de bienvenida enviado.",
       prestamo_nuevo: "Préstamo guardado · Informe enviado al cliente.",
       prestamo_editado: "Préstamo actualizado · Plan enviado al cliente.",
       prestamo_anulado: "Préstamo anulado · Constancia enviada al cliente.",

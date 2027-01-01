@@ -4,15 +4,23 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const port = Number(process.env.PORT || 3080);
-const host = "127.0.0.1";
+const host = process.env.HOST || "127.0.0.1";
+const allowLan = host === "0.0.0.0" || host === "::";
+const isAllowedHost = (h) => {
+  if (!h) return false;
+  if (h === "127.0.0.1:" + port || h === "localhost:" + port) return true;
+  if (!allowLan) return false;
+  return new RegExp("^(?:192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}):" + port + "$").test(h);
+};
 createServer(async (req, res) => {
   const path = req.url.split("?")[0];
   res.setHeader("Cache-Control", "no-store");
-  if (
-    (req.headers.host !== "127.0.0.1:" + port && req.headers.host !== "localhost:" + port)
-  ) {
+  if (!isAllowedHost(req.headers.host)) {
     res.writeHead(403).end();
     return;
+  }
+  if (allowLan && req.headers.host) {
+    req.expectedOrigin = "http://" + req.headers.host;
   }
   if (req.method === "GET" && path === "/vista-previa") {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -40,7 +48,7 @@ createServer(async (req, res) => {
   }
   if (
     req.method === "GET" &&
-    ["/", "/favicon.svg", "/manifest.webmanifest", "/fonts/plus-jakarta-sans.woff2", "/cartera-social.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs", "/excel.mjs"].includes(path)
+    ["/", "/favicon.svg", "/manifest.webmanifest", "/fonts/plus-jakarta-sans.woff2", "/cartera-social.png", "/logo-moralba.png", "/logo-moralba-dark.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs", "/excel.mjs", "/mapa.mjs"].includes(path)
   ) {
     res.setHeader(
       "Content-Type",
@@ -50,21 +58,24 @@ createServer(async (req, res) => {
         "/manifest.webmanifest": "application/manifest+json",
         "/fonts/plus-jakarta-sans.woff2": "font/woff2",
         "/cartera-social.png": "image/png",
+        "/logo-moralba.png": "image/png",
+        "/logo-moralba-dark.png": "image/png",
         "/tema.js": "text/javascript",
         "/app.js": "text/javascript",
         "/cliente.mjs": "text/javascript",
         "/correo.mjs": "text/javascript",
         "/excel.mjs": "text/javascript",
         "/calendario.mjs": "text/javascript",
+        "/mapa.mjs": "text/javascript",
         "/style.css": "text/css",
-      }[path] + (path.endsWith(".png") || path.endsWith(".woff2") ? "" : "; charset=utf-8"),
+      }[path] + (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".woff2") ? "" : "; charset=utf-8"),
     );
     const body = readFileSync(
       "public" + (path === "/" ? "/index.html" : path),
     );
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; img-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://nominatim.openstreetmap.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     res.end(body);
     return;

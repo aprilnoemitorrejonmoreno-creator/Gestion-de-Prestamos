@@ -6,6 +6,6 @@ function setInitialTheme(){
   const theme=manualTheme==="dark"||manualTheme==="light"?manualTheme:systemTheme.matches?"dark":"light"
   document.documentElement.dataset.theme=theme
   const meta=document.querySelector('meta[name="theme-color"]')
-  if(meta)meta.setAttribute("content",theme==="dark"?"#081c30":"#f5f9fa")
+  if(meta)meta.setAttribute("content",theme==="dark"?"#061830":"#f3f7fb")
 }
 setInitialTheme()
