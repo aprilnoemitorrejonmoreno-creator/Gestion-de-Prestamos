@@ -1,4 +1,4 @@
-// Selector de ubicación interactivo basado en teselas Web Mercator de OpenStreetMap.
+// Selector de ubicación interactivo basado en teselas Web Mercator de Esri (Calles y Satélite).
 // Sin dependencias externas ni API keys. Compatible con mouse, táctil y búsqueda en Bolivia.
 
 const DEFAULT_LAT = -17.783327;
@@ -7,6 +7,24 @@ const DEFAULT_ZOOM = 13;
 const MIN_ZOOM = 4;
 const MAX_ZOOM = 18;
 const TILE_SIZE = 256;
+const LAYER_KEY = "moralba.mapLayer";
+
+const LAYERS = {
+  calles: {
+    label: "Calles",
+    tiles: [(z, y, x) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`],
+    attrib: "© Esri · Mapa moderno",
+  },
+  satelite: {
+    label: "Satélite",
+    tiles: [
+      (z, y, x) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+      (z, y, x) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/${z}/${y}/${x}`,
+      (z, y, x) => `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
+    ],
+    attrib: "© Esri · Vista satelital",
+  },
+};
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -44,6 +62,11 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
   let lat = parsed ? parsed.lat : DEFAULT_LAT;
   let lng = parsed ? parsed.lng : DEFAULT_LNG;
   let zoom = parsed ? 16 : DEFAULT_ZOOM;
+  let layerKey = "calles";
+  try {
+    const savedLayer = localStorage.getItem(LAYER_KEY);
+    if (savedLayer && Object.hasOwn(LAYERS, savedLayer)) layerKey = savedLayer;
+  } catch {}
 
   const pickerDlg = document.createElement("dialog");
   pickerDlg.className = "map-picker-dialog";
@@ -70,11 +93,15 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
         </svg>
         <span class="map-pin-shadow"></span>
       </div>
+      <div class="map-layer-switch" role="group" aria-label="Estilo del mapa">
+        <button type="button" data-layer="calles" class="${layerKey === "calles" ? "is-on" : ""}">Calles</button>
+        <button type="button" data-layer="satelite" class="${layerKey === "satelite" ? "is-on" : ""}">Satélite</button>
+      </div>
       <div class="map-zoom-controls">
         <button type="button" data-zoom="in" aria-label="Acercar">+</button>
         <button type="button" data-zoom="out" aria-label="Alejar">−</button>
       </div>
-      <span class="map-attrib">© Esri · Datos de calles</span>
+      <span class="map-attrib">${LAYERS[layerKey].attrib}</span>
     </div>
     <div class="map-picker-foot">
       <div class="map-coords-readout">
@@ -93,6 +120,7 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
   const searchInput = pickerDlg.querySelector(".map-search-bar input");
   const searchBtn = pickerDlg.querySelector(".map-search-btn");
   const resultsBox = pickerDlg.querySelector(".map-search-results");
+  const attribEl = pickerDlg.querySelector(".map-attrib");
   const tileCache = new Map();
 
   const fmtCoords = () => `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
@@ -108,25 +136,30 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
     const maxTx = Math.floor((leftPx + w) / TILE_SIZE);
     const minTy = Math.max(0, Math.floor(topPx / TILE_SIZE));
     const maxTy = Math.min(maxTile - 1, Math.floor((topPx + h) / TILE_SIZE));
+    const layer = LAYERS[layerKey];
 
     const keep = new Set();
-    for (let ty = minTy; ty <= maxTy; ty++) {
-      for (let tx = minTx; tx <= maxTx; tx++) {
-        const wrappedTx = ((tx % maxTile) + maxTile) % maxTile;
-        const key = `${zoom}/${tx}/${ty}`;
-        keep.add(key);
-        let img = tileCache.get(key);
-        if (!img) {
-          img = document.createElement("img");
-          img.alt = "";
-          img.draggable = false;
-          img.referrerPolicy = "strict-origin-when-cross-origin";
-          img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${wrappedTx}`;
-          tileCache.set(key, img);
-          tilesLayer.append(img);
+    for (let li = 0; li < layer.tiles.length; li++) {
+      const builder = layer.tiles[li];
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        for (let tx = minTx; tx <= maxTx; tx++) {
+          const wrappedTx = ((tx % maxTile) + maxTile) % maxTile;
+          const key = `${layerKey}/${li}/${zoom}/${tx}/${ty}`;
+          keep.add(key);
+          let img = tileCache.get(key);
+          if (!img) {
+            img = document.createElement("img");
+            img.alt = "";
+            img.draggable = false;
+            img.referrerPolicy = "strict-origin-when-cross-origin";
+            img.src = builder(zoom, ty, wrappedTx);
+            img.style.zIndex = String(li + 1);
+            tileCache.set(key, img);
+            tilesLayer.append(img);
+          }
+          img.style.left = `${Math.round(tx * TILE_SIZE - leftPx)}px`;
+          img.style.top = `${Math.round(ty * TILE_SIZE - topPx)}px`;
         }
-        img.style.left = `${Math.round(tx * TILE_SIZE - leftPx)}px`;
-        img.style.top = `${Math.round(ty * TILE_SIZE - topPx)}px`;
       }
     }
     for (const [k, img] of tileCache.entries()) {
@@ -135,6 +168,7 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
         tileCache.delete(k);
       }
     }
+    if (attribEl) attribEl.textContent = layer.attrib;
     coordsEl.textContent = fmtCoords();
   }
 
@@ -152,7 +186,7 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
   let startCenter = null;
 
   viewport.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".map-zoom-controls")) return;
+    if (e.target.closest(".map-zoom-controls, .map-layer-switch")) return;
     dragging = true;
     moved = false;
     startX = e.clientX;
@@ -196,6 +230,18 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
 
   pickerDlg.querySelector('[data-zoom="in"]').onclick = () => changeZoom(1);
   pickerDlg.querySelector('[data-zoom="out"]').onclick = () => changeZoom(-1);
+  pickerDlg.querySelectorAll("[data-layer]").forEach((btn) => {
+    btn.onclick = () => {
+      const nextLayer = btn.dataset.layer;
+      if (!Object.hasOwn(LAYERS, nextLayer) || nextLayer === layerKey) return;
+      layerKey = nextLayer;
+      try { localStorage.setItem(LAYER_KEY, layerKey); } catch {}
+      pickerDlg.querySelectorAll("[data-layer]").forEach((b) =>
+        b.classList.toggle("is-on", b.dataset.layer === layerKey)
+      );
+      renderTiles();
+    };
+  });
 
   async function doSearch() {
     const qText = searchInput.value.trim();

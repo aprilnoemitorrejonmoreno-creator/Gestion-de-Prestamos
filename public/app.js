@@ -95,6 +95,14 @@ function settings() {
   grid.append(prefsCard, summary);
   const f = grid.querySelector("form");
   for (const key of ["plan", "metodo"]) f.elements[key].value = prefs[key];
+  const savedAjustes = readUiState().ajustesDraft;
+  const hasSavedAjustes = savedAjustes && typeof savedAjustes === "object" &&
+    Object.entries(savedAjustes).some(([k, v]) => f.elements[k] && String(f.elements[k].value) !== String(v));
+  if (hasSavedAjustes) {
+    restoringDraft = true;
+    restoreFormFields(f, savedAjustes);
+    restoringDraft = false;
+  }
   const planLabels = { single: "Pago único", weekly: "Semanal", fortnight: "Quincenal (15 días)", monthly: "Mensual" };
   f.oninput = () => {
     const days = Number(f.dias.value);
@@ -114,8 +122,18 @@ function settings() {
     q("#sum-rate").textContent = Number.isFinite(rate) ? `${rate}%` : "0%";
     q("#sum-days").textContent = Number.isFinite(days) ? (days === 0 ? "Sin tolerancia" : `${days} ${days === 1 ? "día" : "días"}`) : "—";
     q("#sum-method").textContent = methods[f.metodo.value] || f.metodo.value;
+    if (!restoringDraft) {
+      const vals = collectFormValues(f);
+      const same =
+        vals.plan === String(prefs.plan) &&
+        vals.metodo === String(prefs.metodo) &&
+        String(vals.dias) === String(prefs.dias) &&
+        Number(vals.tasa_inicial) === Number((prefs.tasa_inicial ?? 0) / 100);
+      saveUiState({ ajustesDraft: same ? null : vals });
+    }
   };
   f.oninput();
+  if (hasSavedAjustes) showToast("Borrador de parámetros restaurado", "info", 2600);
 }
 
 function myProfile() {
@@ -151,6 +169,16 @@ function myProfile() {
         "<p>No hay cambios tuyos entre los últimos 100 registros de Auditoría.</p>"}
     </section>`;
   main.append(profile);
+  const nameField = profile.querySelector("form").elements.nombre;
+  const savedProfileDraft = readUiState().profileDraft;
+  if (typeof savedProfileDraft === "string" && savedProfileDraft !== (data.nombre || "")) {
+    nameField.value = savedProfileDraft;
+    showToast("Borrador restaurado", "info", 2400);
+  }
+  nameField.addEventListener("input", () => {
+    const val = nameField.value;
+    saveUiState({ profileDraft: val !== (data.nombre || "") ? val : null });
+  });
   profile.querySelector("form").onsubmit = async e => {
     e.preventDefault();
     const form = e.target;
@@ -159,6 +187,7 @@ function myProfile() {
     button.disabled = true;
     try {
       data = await postAccount("/perfil", {nombre:form.elements.nombre.value.trim()});
+      saveUiState({ profileDraft: null });
       updateIdentity();
       profile.remove();
       myProfile();
@@ -587,6 +616,7 @@ function invitationPanel() {
       };
       if (accion === "invitar") {
         form.reset();
+        saveUiState({ inviteEmail: null });
         email.setAttribute("aria-invalid", "false");
         if (!result.temporal) throw Error("No se recibió la contraseña temporal.");
         delete result.temporal;
@@ -610,7 +640,12 @@ function invitationPanel() {
     finally { busy = false; panel.inert = false; }
   }
   const validate = validateEmailField(email, email.closest("label"), { bloquearTypo: true, verificarDominio: true });
+  const savedInviteEmail = readUiState().inviteEmail;
+  if (typeof savedInviteEmail === "string" && savedInviteEmail) {
+    email.value = savedInviteEmail;
+  }
   email.addEventListener("input", () => {
+    saveUiState({ inviteEmail: email.value || null });
     if (status.dataset.tone === "error") {
       setStatus("", "");
       if (!email.closest("label").querySelector(".email-error")?.textContent) {
@@ -719,6 +754,7 @@ function contactActions(c, message) {
   </div>`;
 }
 function profile(c) {
+  setViewModal("ficha", c.id);
   const loans = data.prestamos.filter((p) => p.cliente === c.id);
   const payments = loans
     .flatMap(splitPayments)
@@ -873,7 +909,127 @@ window.addEventListener("storage",event=>{
 })
 let page = "resumen";
 function clearSession() {
-  for (const key of ["carteraSession","cartera.page","cartera.filter"]) sessionStorage.removeItem(key);
+  for (const key of ["carteraSession","cartera.page","cartera.filter","cartera.ui","cartera.draft","cartera.modal"]) {
+    try { sessionStorage.removeItem(key); } catch {}
+  }
+}
+const UI_KEY = "cartera.ui";
+const DRAFT_KEY = "cartera.draft";
+const MODAL_KEY = "cartera.modal";
+const BLOCKED_DRAFT_FIELDS = new Set(["password", "actual", "repetir", "codigo", "otp", "permiso", "token", "temporal"]);
+let activeDraftMeta = null;
+let restoringDraft = false;
+let activeModalMeta = null;
+
+function readStore(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+function writeStore(key, value) {
+  try {
+    if (value == null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+function isSafeDraftField(el) {
+  if (!el || !el.name) return false;
+  if (el.type === "password" || el.type === "file") return false;
+  if (BLOCKED_DRAFT_FIELDS.has(el.name)) return false;
+  if (el.type !== "checkbox" && /TMP-/i.test(String(el.value || ""))) return false;
+  return true;
+}
+function collectFormValues(f) {
+  const values = {};
+  for (const el of f.elements) {
+    if (!isSafeDraftField(el)) continue;
+    if (el.type === "checkbox") values[el.name] = Boolean(el.checked);
+    else if (el.type === "radio") { if (el.checked) values[el.name] = el.value; }
+    else values[el.name] = el.value;
+  }
+  return values;
+}
+function readUiState() {
+  const st = readStore(UI_KEY);
+  return st && typeof st === "object" ? st : {};
+}
+function saveUiState(patch = null) {
+  const cur = readUiState();
+  const next = {
+    ...cur,
+    page,
+    filter,
+    term,
+    dueGroup,
+    auditFilters: { ...auditFilters },
+    ...(patch || {}),
+  };
+  writeStore(UI_KEY, next);
+  try {
+    sessionStorage.setItem("cartera.page", page);
+    sessionStorage.setItem("cartera.filter", filter);
+  } catch {}
+}
+function clearDraft() {
+  activeDraftMeta = null;
+  writeStore(DRAFT_KEY, null);
+}
+function clearModalState() {
+  activeModalMeta = null;
+  writeStore(MODAL_KEY, null);
+}
+function setViewModal(action, id) {
+  if (activeDraftMeta) return;
+  activeModalMeta = { action, id };
+  writeStore(MODAL_KEY, activeModalMeta);
+}
+function saveDraft(meta, f, extra = {}) {
+  if (restoringDraft || !meta || !f) return;
+  const payload = {
+    ...meta,
+    values: collectFormValues(f),
+    extra,
+    ts: Date.now(),
+  };
+  activeDraftMeta = meta;
+  writeStore(DRAFT_KEY, payload);
+  writeStore(MODAL_KEY, null);
+}
+function restoreFormFields(f, values, { skip = [] } = {}) {
+  if (!f || !values || typeof values !== "object") return;
+  const skipped = new Set(skip);
+  for (const [name, val] of Object.entries(values)) {
+    if (skipped.has(name) || BLOCKED_DRAFT_FIELDS.has(name)) continue;
+    const el = f.elements[name];
+    if (!el || el.type === "password" || el.type === "file") continue;
+    if (el.type === "checkbox") {
+      el.checked = Boolean(val);
+    } else if (typeof val === "string" || typeof val === "number") {
+      el.value = String(val);
+      if (el.type === "date" || name === "correo" || name === "domicilio_ubicacion" || name === "negocio_ubicacion") {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+  }
+}
+if (dlg) {
+  dlg.addEventListener("close", () => {
+    clearDraft();
+    clearModalState();
+  });
+}
+function splashScreen(message = "Preparando tu espacio…", { role = "status", showProgress = true } = {}) {
+  return `<div class="startup" role="${esc(role)}" aria-live="polite">
+    <div class="startup-logo-wrap">
+      <img class="startup-brand-logo logo-for-light" src="/logo-moralba.png" alt="Préstamos Moralba" width="560" height="350">
+      <img class="startup-brand-logo logo-for-dark" src="/logo-moralba-dark.png" alt="" aria-hidden="true" width="560" height="350">
+    </div>
+    <p class="startup-msg">${esc(message)}</p>
+    ${showProgress ? '<div class="startup-track" aria-hidden="true"></div>' : ""}
+  </div>`;
 }
 function startupError() {
   if (!document.body.classList.contains("locked")) return;
@@ -996,6 +1152,7 @@ function navigate(key) {
   dueGroup = "";
   filter = "Todos";
   term = "";
+  saveUiState();
   render();
   window.scrollTo(0, 0);
 }
@@ -1197,8 +1354,7 @@ function audit() {
       blank("Sin actividad registrada","Los cambios de la cartera aparecerán aquí.")}</section>`;
 }
 function render() {
-  sessionStorage.setItem("cartera.page",page);
-  sessionStorage.setItem("cartera.filter",filter);
+  saveUiState();
   document.title = pages[page] + " · Préstamos Moralba";
   if (q(".identity")) updateIdentity();
   clients = page === "clientes";
@@ -1261,6 +1417,7 @@ function render() {
       const tab = event.target.closest("[data-due]");
       if (!tab) return;
       dueGroup = tab.dataset.due;
+      saveUiState();
       deadlines.innerHTML = duePanel();
       deadlines.querySelector('[aria-pressed=true]').focus({preventScroll:true});
     };
@@ -1277,6 +1434,7 @@ function render() {
     main.querySelectorAll(".audit-filters select").forEach(select=>{
       select.onchange = () => {
         auditFilters[select.name] = select.value;
+        saveUiState();
         render();
         main.querySelector(`.audit-filters [name="${select.name}"]`).focus({preventScroll:true});
       };
@@ -1290,6 +1448,7 @@ function render() {
   document.querySelectorAll(".tools [data-a=filtrar]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.id === filter)));
   q("[type=search]").oninput = (e) => {
     term = e.target.value;
+    saveUiState();
     list();
   };
   list();
@@ -1390,6 +1549,7 @@ function setupClientSearch(form, id) {
     field.value = client.nombre + " · " + client.documento;
     field.setCustomValidity("");
     close();
+    form._draft?.markDirty();
   }
   function open() {
     const query = selected.value ? "" : searchKey(field.value);
@@ -1463,6 +1623,7 @@ function movements(p) {
 }
 
 function kardex(c, loan) {
+  setViewModal(loan ? "kardex" : "libro", loan ? loan.id : c.id);
   const loans = loan ? [loan] : data.prestamos.filter(p => p.cliente === c.id);
   const rows = loans.flatMap(movements).sort((a,b) =>
     a.fecha.localeCompare(b.fecha) || a.id - b.id || a.prestamo - b.prestamo);
@@ -1557,6 +1718,7 @@ function kardex(c, loan) {
 }
 
 function detail(p) {
+  setViewModal("ver", p.id);
   modal(
     "Préstamo · " + date(p.inicio),
     `<h3>${esc(client(p.cliente).nombre)} · ${badge(p)}</h3><p>Entrega ${date(p.inicio)} · Vencimiento ${date(p.cuotas.at(-1).fecha)}<br>${plan(p)} · ${p.tasa ? "Interés " + p.tasa / 100 + "%" : "Sin interés"}</p>${totals([p])}
@@ -1849,7 +2011,7 @@ function dateField(picker) {
       : picker.validity.rangeUnderflow ? "La fecha mínima es " + date(picker.min) + "." : "");
   };
 }
-function loanSteps(f) {
+function loanSteps(f, hooks = {}) {
   const names = ["Cliente","Condiciones","Cronograma","Revisión"];
   const pages = [...f.querySelectorAll(".loan-section")];
   const submit = f.querySelector('[type=submit]');
@@ -1866,8 +2028,8 @@ function loanSteps(f) {
   steps.innerHTML = names.map((name,i)=>`<li><span>${i+1}</span>${name}</li>`).join("");
   f.prepend(steps);
   let step = 0;
-  function show(index) {
-    step = index;
+  function show(index, notify = true) {
+    step = Math.max(0, Math.min(pages.length - 1, index));
     pages.forEach((section,i)=>{
       section.hidden = i!==step;
       steps.children[i].setAttribute("aria-current",i===step?"step":"false");
@@ -1879,19 +2041,22 @@ function loanSteps(f) {
     q("#total").hidden = step===0;
     if (step===3) {
       const c = client(Number(f.cliente.value));
-      const summary = [["Cliente",c.nombre+" · "+c.documento],["Entrega",date(f.inicio.value)],
-        ["Interés acordado",f.tasa.value+" %"],["Forma de pago",f.plan.selectedOptions[0].textContent],
-        ...(f.plan.value==="single" ? [["Vencimiento",date(f.primera.value)]] :
-          [["Primera cuota",date(f.primera.value)],["Última cuota",date(dueDate(f.primera.value,Number(f.numero.value)-1,f.plan.value))]])];
-      f.querySelector(".loan-review").innerHTML = summary.map(([name,value])=>
-        `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("");
-      const prevNotify = f.querySelector(".notify-option");
-      if (prevNotify) prevNotify.remove();
-      const isEditLoan = /^Editar préstamo/.test(dlg.querySelector("h2")?.textContent || "");
-      f.querySelector(".loan-review").insertAdjacentHTML("afterend", notifyOptionHtml(c, isEditLoan ? "Enviar plan actualizado por correo" : "Enviar informe del préstamo por correo"));
+      if (c) {
+        const summary = [["Cliente",c.nombre+" · "+c.documento],["Entrega",date(f.inicio.value)],
+          ["Interés acordado",f.tasa.value+" %"],["Forma de pago",f.plan.selectedOptions[0].textContent],
+          ...(f.plan.value==="single" ? [["Vencimiento",date(f.primera.value)]] :
+            [["Primera cuota",date(f.primera.value)],["Última cuota",date(dueDate(f.primera.value,Number(f.numero.value)-1,f.plan.value))]])];
+        f.querySelector(".loan-review").innerHTML = summary.map(([name,value])=>
+          `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("");
+        const prevNotify = f.querySelector(".notify-option");
+        if (prevNotify) prevNotify.remove();
+        const isEditLoan = /^Editar préstamo/.test(dlg.querySelector("h2")?.textContent || "");
+        f.querySelector(".loan-review").insertAdjacentHTML("afterend", notifyOptionHtml(c, isEditLoan ? "Enviar plan actualizado por correo" : "Enviar informe del préstamo por correo"));
+      }
     }
     dlg.scrollTop = 0;
     pages[step].querySelector("h3").focus({preventScroll:true});
+    if (notify) hooks.onStep?.(step);
   }
   back.onclick = () => show(step-1);
   next.onclick = () => {
@@ -1913,12 +2078,28 @@ function loanSteps(f) {
   f.addEventListener("submit",e=>{
     if (step!==3) {e.preventDefault(); e.stopImmediatePropagation();}
   },true);
-  show(0);
+  show(0, false);
+  return { show, getStep: () => step };
 }
 
-function form(title, path, html, id, record = null, cancel = false) {
+function form(title, path, html, id, record = null, cancel = false, draftToRestore = null) {
   if (record) html += '<label class="wide">Motivo del cambio<input name="motivo" required maxlength="240" placeholder="Explica brevemente la corrección"></label>';
   const markup = `<form>${html}<aside role="alert"></aside><button type="submit" class="primary">${path === "ajustes" ? "Guardar parámetros" : "Guardar"}</button></form>`;
+  const isModalForm = path !== "ajustes";
+  const draftAction = cancel || !isModalForm
+    ? ""
+    : path === "clientes"
+      ? (record ? "editar-cliente" : "nuevo")
+      : path === "prestamos"
+        ? (record ? "editar-prestamo" : "crear")
+        : path === "pagos"
+          ? (record ? "editar-pago" : "pagar")
+          : "";
+  if (isModalForm) {
+    clearModalState();
+    activeDraftMeta = draftAction ? { action: draftAction, path, id: id ?? null, recordId: record?.id ?? null, step: 0 } : null;
+    if (!draftAction) writeStore(DRAFT_KEY, null);
+  }
   if (path === "ajustes")
     main.insertAdjacentHTML(
       "beforeend",
@@ -1927,6 +2108,38 @@ function form(title, path, html, id, record = null, cancel = false) {
   else modal(title, markup);
   const current =
     path === "ajustes" ? main.querySelector("form") : dlg.querySelector("form");
+  let draftArmed = false;
+  let draftDirty = false;
+  let draftExtraFn = () => ({});
+  const persistCurrentDraft = (force = false) => {
+    if (!draftAction || !activeDraftMeta || restoringDraft) return;
+    if (!force && !draftDirty) return;
+    draftDirty = true;
+    saveDraft(activeDraftMeta, current, draftExtraFn());
+  };
+  current._draft = {
+    arm() { draftArmed = true; },
+    markDirty() { if (draftArmed && !restoringDraft) persistCurrentDraft(true); },
+    setStep(s) {
+      if (!activeDraftMeta) return;
+      activeDraftMeta.step = s;
+      if (draftArmed && !restoringDraft && (draftDirty || s > 0)) persistCurrentDraft(true);
+    },
+    setExtra(fn) { draftExtraFn = fn; },
+    restore(draft) {
+      if (!draft || !draft.values) return;
+      restoringDraft = true;
+      restoreFormFields(current, draft.values);
+      if (activeDraftMeta) activeDraftMeta.step = Number(draft.step) || 0;
+      restoringDraft = false;
+      draftDirty = true;
+      draftArmed = true;
+    },
+  };
+  if (draftAction) {
+    current.addEventListener("input", () => { if (draftArmed && !restoringDraft) persistCurrentDraft(true); });
+    current.addEventListener("change", () => { if (draftArmed && !restoringDraft) persistCurrentDraft(true); });
+  }
   if (record) {
     const submit = current.querySelector("[type=submit]");
     submit.textContent = cancel ? "Confirmar anulación" : "Guardar cambios";
@@ -2115,7 +2328,7 @@ function form(title, path, html, id, record = null, cancel = false) {
     const countEl = meta.querySelector(".cw-count");
     const tabBtns = [...tabs.querySelectorAll(".cw-tab")];
 
-    const showStep = (idx, focusHead = false) => {
+    const showStep = (idx, focusHead = false, fromRestore = false) => {
       step = Math.max(0, Math.min(pages.length - 1, idx));
       pages.forEach((sec, i) => { sec.hidden = i !== step; });
       tabBtns.forEach((b, i) => {
@@ -2131,6 +2344,7 @@ function form(title, path, html, id, record = null, cancel = false) {
       submitBtn.hidden = !isLast;
       dlg.scrollTop = 0;
       if (focusHead) pages[step].querySelector("h3")?.focus?.({ preventScroll: true });
+      if (!fromRestore) current._draft?.setStep(step);
     };
 
     const validateCurrentStep = () => {
@@ -2170,7 +2384,14 @@ function form(title, path, html, id, record = null, cancel = false) {
       const idx = pages.indexOf(secEl);
       if (idx >= 0) showStep(idx, false);
     };
-    showStep(0, false);
+    if (draftToRestore && draftToRestore.path === "clientes") {
+      current._draft.restore(draftToRestore);
+      showStep(Number(draftToRestore.step) || 0, false, true);
+      showToast("Borrador restaurado", "info", 2600);
+    } else {
+      showStep(0, false, true);
+      current._draft.arm();
+    }
   }
   let saving = false;
   current.onsubmit = async (e) => {
@@ -2270,9 +2491,12 @@ function form(title, path, html, id, record = null, cancel = false) {
     }
     resetSubmit();
     data = result;
+    if (path === "ajustes") saveUiState({ ajustesDraft: null });
+    else clearDraft();
     dlg.close();
     term = "";
     filter = "Todos";
+    saveUiState();
     if (record) {
       render();
       if (path === "clientes") profile(client(record.id));
@@ -2326,11 +2550,23 @@ document.onclick = (e) => {
   if (e.target.closest("[data-close-dialog]")) { dlg.close(); return; }
   const b = e.target.closest("[data-a]");
   if (!b || !data) return;
-  const a = b.dataset.a,
-    id = Number(b.dataset.id),
-    p = data.prestamos.find((x) => x.id === id),
-    today = data.hoy;
+  const a = b.dataset.a;
   if (canOpen(a)) return navigate(a);
+  if (a === "filtrar") {
+    filter = b.dataset.id;
+    saveUiState();
+    document.querySelectorAll(".tools [data-a=filtrar]").forEach(option => {
+      option.classList.toggle("on", option === b);
+      option.setAttribute("aria-pressed", String(option === b));
+    });
+    return list();
+  }
+  return handleAction(a, Number(b.dataset.id));
+};
+
+function handleAction(a, id, draftToRestore = null) {
+  const p = data.prestamos.find((x) => x.id === id),
+    today = data.hoy;
   if (a === "elegir" && !data.prestamos.some(l => l.saldo)) {
     const hasClients = data.clientes.length > 0;
     return modal("Registrar pago", `<div class="dialog-empty">
@@ -2362,6 +2598,7 @@ document.onclick = (e) => {
     );
   if (a === "reset-audit") {
     for (const key in auditFilters) auditFilters[key]="";
+    saveUiState();
     return render();
   }
   if (a === "cerrar") return dlg.close();
@@ -2369,19 +2606,10 @@ document.onclick = (e) => {
   if (a === "kardex") return kardex(client(p.cliente), p);
   if (a === "ficha") return profile(client(id));
   if (a === "ver") return detail(p);
-  if (a === "filtrar") {
-    filter = b.dataset.id;
-    sessionStorage.setItem("cartera.filter", filter);
-    document.querySelectorAll(".tools [data-a=filtrar]").forEach(option => {
-      option.classList.toggle("on", option === b);
-      option.setAttribute("aria-pressed", String(option === b));
-    });
-    return list();
-  }
   if (a === "exportar-csv") return exportViewCsv();
   if (a === "imprimir-cliente") return printClientStatement(client(id));
   if (a === "imprimir-prestamo") return printLoanStatement(p);
-  if (a === "editar-cliente") return form("Editar cliente","clientes",camposCliente + '<label class="wide notify-option notify-check" id="client-notify-wrap" hidden><input type="checkbox" name="notificar" checked><span id="client-notify-text"></span></label>',id,client(id));
+  if (a === "editar-cliente") return form("Editar cliente","clientes",camposCliente + '<label class="wide notify-option notify-check" id="client-notify-wrap" hidden><input type="checkbox" name="notificar" checked><span id="client-notify-text"></span></label>',id,client(id),false,draftToRestore);
   if (a.startsWith("anular-") && data.puesto !== 1) return;
   if (a === "anular-prestamo") {
     if (p.pagos.length) return modal("Préstamo con pagos", `<div class="dialog-empty warn">
@@ -2415,6 +2643,12 @@ document.onclick = (e) => {
       const balance = available - Math.round(f.importe.value*100);
       q("#balance-preview").textContent = balance < 0 ? "El pago supera el saldo." : "Saldo pendiente: " + money(balance);
     };
+    if (draftToRestore && draftToRestore.path === "pagos") {
+      f._draft.restore(draftToRestore);
+      showToast("Borrador restaurado", "info", 2600);
+    } else {
+      f._draft.arm();
+    }
     f.oninput();
     return;
   }
@@ -2427,6 +2661,10 @@ document.onclick = (e) => {
         : "") +
         camposCliente +
         '<label class="wide notify-option notify-check" id="client-notify-wrap" hidden><input type="checkbox" name="notificar" checked><span id="client-notify-text"></span></label>',
+      undefined,
+      null,
+      false,
+      draftToRestore,
     );
   if (a === "crear" || a === "editar-prestamo") {
     const editing = a === "editar-prestamo";
@@ -2579,12 +2817,65 @@ document.onclick = (e) => {
       }
     };
     f.oninput();
+    f._draft.setExtra(() => ({ autoFirst }));
     if (editing) {
       f.numero.value = p.numero;
+      if (draftToRestore && draftToRestore.path === "prestamos") {
+        f._draft.restore(draftToRestore);
+        showToast("Borrador restaurado", "info", 2600);
+      } else {
+        f._draft.arm();
+      }
       f.oninput();
-    } else loanSteps(f);
+    } else {
+      const wizard = loanSteps(f, {
+        onStep: (s) => f._draft.setStep(s),
+      });
+      if (draftToRestore && draftToRestore.path === "prestamos") {
+        restoringDraft = true;
+        if (typeof draftToRestore.extra?.autoFirst === "boolean") {
+          autoFirst = draftToRestore.extra.autoFirst;
+        }
+        const savedClientId = Number(draftToRestore.values?.cliente);
+        if (savedClientId) {
+          const matchedClient = client(savedClientId);
+          if (matchedClient) {
+            f.elements.cliente.value = String(matchedClient.id);
+            const combo = f.querySelector('[role="combobox"]');
+            if (combo) {
+              combo.value = matchedClient.nombre + " · " + matchedClient.documento;
+              combo.setCustomValidity("");
+            }
+          }
+        }
+        restoreFormFields(f, draftToRestore.values, { skip: ["cliente", "notificar"] });
+        if (f.plan.value !== "single") {
+          q("#count").hidden = false;
+          f.numero.min = 2;
+          q("#due").textContent = "Fecha de la primera cuota";
+        }
+        if (draftToRestore.values?.primera) {
+          lastAutoInicio = f.inicio.value;
+          lastAutoPlan = f.plan.value;
+        }
+        restoringDraft = false;
+        f.oninput();
+        const targetStep = Number(draftToRestore.step) || 0;
+        wizard.show(targetStep, false);
+        if (targetStep === 3 && f.elements.notificar && "notificar" in (draftToRestore.values || {})) {
+          f.elements.notificar.checked = Boolean(draftToRestore.values.notificar);
+        }
+        f._draft.restore({ ...draftToRestore, values: {} });
+        if (draftToRestore.values && "notificar" in draftToRestore.values && f.elements.notificar) {
+          f.elements.notificar.checked = Boolean(draftToRestore.values.notificar);
+        }
+        showToast("Borrador restaurado", "info", 2600);
+      } else {
+        f._draft.arm();
+      }
+    }
   }
-  if (a === "pagar")
+  if (a === "pagar") {
     form(
       "Registrar pago · " + date(p.inicio),
       "pagos",
@@ -2606,7 +2897,60 @@ document.onclick = (e) => {
         notifyOptionHtml(client(p.cliente), "Enviar comprobante de pago por correo"),
       id,
     );
-};
+    const f = dlg.querySelector("form");
+    if (draftToRestore && draftToRestore.path === "pagos") {
+      f._draft.restore(draftToRestore);
+      showToast("Borrador restaurado", "info", 2600);
+    } else {
+      f._draft.arm();
+    }
+  }
+}
+
+function restorePersistedModal() {
+  const draft = readStore(DRAFT_KEY);
+  if (draft && typeof draft === "object" && draft.action) {
+    const id = Number(draft.id) || 0;
+    const recId = Number(draft.recordId) || 0;
+    if (draft.action === "nuevo") {
+      handleAction("nuevo", 0, draft);
+      return;
+    }
+    if (draft.action === "editar-cliente" && client(recId || id)) {
+      handleAction("editar-cliente", recId || id, draft);
+      return;
+    }
+    if (draft.action === "crear") {
+      handleAction("crear", id, draft);
+      return;
+    }
+    if (draft.action === "editar-prestamo" && data.prestamos.some(x => x.id === (recId || id))) {
+      handleAction("editar-prestamo", recId || id, draft);
+      return;
+    }
+    if (draft.action === "pagar" && data.prestamos.some(x => x.id === id && x.saldo)) {
+      handleAction("pagar", id, draft);
+      return;
+    }
+    if (draft.action === "editar-pago" && data.prestamos.some(l => l.pagos.some(x => x.id === recId))) {
+      handleAction("editar-pago", recId, draft);
+      return;
+    }
+    clearDraft();
+  }
+  const vm = readStore(MODAL_KEY);
+  if (vm && typeof vm === "object" && vm.action) {
+    const id = Number(vm.id) || 0;
+    if (vm.action === "ficha" && client(id)) return profile(client(id));
+    if (vm.action === "libro" && client(id)) return kardex(client(id));
+    if (vm.action === "ver" && data.prestamos.some(x => x.id === id)) return detail(data.prestamos.find(x => x.id === id));
+    if (vm.action === "kardex" && data.prestamos.some(x => x.id === id)) {
+      const loan = data.prestamos.find(x => x.id === id);
+      return kardex(client(loan.cliente), loan);
+    }
+    clearModalState();
+  }
+}
 let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, downloadXlsx, abrirSelectorMapa;
 Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs"), import("/mapa.mjs")]).then(([module, correo, cliente, excel, mapa]) => {
     ({ downloadXlsx } = excel);
@@ -3326,11 +3670,21 @@ async function realAccess() {
       const response = await api("/datos", {signal:AbortSignal.timeout(18000)});
       if (!response.ok) throw Error();
       const result = await response.json();
-      const saved = sessionStorage.getItem("cartera.page");
+      const ui = readUiState();
+      const saved = ui.page || sessionStorage.getItem("cartera.page");
       if (canOpen(saved, result)) page = saved;
-      const status = sessionStorage.getItem("cartera.filter");
+      const status = ui.filter || sessionStorage.getItem("cartera.filter");
       if (page === "inicio" && ["Al día","Atrasado","Pagado"].includes(status)) filter = status;
-      return showAccount(result);
+      if (typeof ui.term === "string") term = ui.term;
+      if (["Próximas","Atrasadas","Pagadas"].includes(ui.dueGroup)) dueGroup = ui.dueGroup;
+      if (ui.auditFilters && typeof ui.auditFilters === "object") {
+        for (const k of Object.keys(auditFilters)) {
+          if (typeof ui.auditFilters[k] === "string") auditFilters[k] = ui.auditFilters[k];
+        }
+      }
+      showAccount(result);
+      restorePersistedModal();
+      return;
     } catch {
       startupError();
       return;
@@ -3636,8 +3990,9 @@ function confirmLogout() {
     const finished = logoutRipple(accept, event).then(() => {
       prompt.close();
       if (q("#shade")) drawer(false);
+      document.body.classList.remove("welcome");
       document.body.classList.add("locked");
-      main.innerHTML = '<div class="startup" role="status"><strong>Préstamos Moralba</strong><p>Cerrando sesión…</p><div class="startup-track"></div></div>';
+      main.innerHTML = splashScreen("Cerrando sesión…");
     });
     logoutReal(finished);
   };
