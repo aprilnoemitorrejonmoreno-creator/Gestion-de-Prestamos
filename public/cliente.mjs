@@ -132,6 +132,35 @@ export function erroresCliente(datos = {}, { hoy = null } = {}) {
   return errores;
 }
 
+export function erroresDuplicadosCliente(datos = {}, existentes = [], excluirId = null) {
+  const errores = {};
+  const normNombre = (v) => String(v || "").trim().replace(/\s+/g, " ").normalize("NFC").toLowerCase();
+  const normTexto = (v) => String(v || "").trim();
+  const normCorreo = (v) => String(v || "").trim().toLowerCase();
+
+  const nombre = normNombre(datos.nombre);
+  const documento = normTexto(datos.documento);
+  const telefono = normTexto(datos.telefono);
+  const correo = normCorreo(datos.correo);
+
+  for (const c of existentes || []) {
+    if (!c || (excluirId != null && Number(c.id) === Number(excluirId))) continue;
+    if (!errores.nombre && nombre && normNombre(c.nombre) === nombre) {
+      errores.nombre = "Ya existe un cliente registrado con este nombre completo.";
+    }
+    if (!errores.documento && documento && normTexto(c.documento) === documento) {
+      errores.documento = "Ya existe un cliente con esta cédula de identidad.";
+    }
+    if (!errores.telefono && telefono && normTexto(c.telefono) === telefono) {
+      errores.telefono = "Ya existe un cliente registrado con este número de celular.";
+    }
+    if (!errores.correo && correo && normCorreo(c.correo) === correo) {
+      errores.correo = "Ya existe un cliente registrado con este correo electrónico.";
+    }
+  }
+  return errores;
+}
+
 export function camposExtendidosCliente(c = {}) {
   const txt = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const ubi = (v) => parsearUbicacionMaps(v)?.valor || null;

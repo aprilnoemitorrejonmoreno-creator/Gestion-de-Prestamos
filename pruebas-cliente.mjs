@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { erroresCliente, camposExtendidosCliente, fechaIsoValida, parsearUbicacionMaps } from "./public/cliente.mjs";
+import { erroresCliente, camposExtendidosCliente, fechaIsoValida, parsearUbicacionMaps, erroresDuplicadosCliente } from "./public/cliente.mjs";
 
 const hoy = "2027-01-01";
 const cliente = {
@@ -81,4 +81,36 @@ for (const bad of ["95, -63", "-17, 190", "texto libre", "http://maps.google.com
 assert.equal(camposExtendidosCliente({ ...cliente, domicilio_ubicacion: "-17.783327, -63.182140" }).domicilio_ubicacion, "-17.783327, -63.18214");
 assert.equal(camposExtendidosCliente({ ...cliente, negocio_ubicacion: "  " }).negocio_ubicacion, null);
 
-console.log("OK: nombre, cédula, vencimiento CI, domicilio, negocio, Google Maps, actividad, referencias, bienes, teléfono y correo");
+// Unicidad de nombre, cédula, teléfono y correo (alta y edición).
+const existentes = [
+  { id: 1, nombre: "María José Núñez", documento: "00123456", telefono: "71234567", correo: "maria@dominio.com" },
+];
+assert.deepEqual(
+  erroresDuplicadosCliente(
+    { nombre: "  maría   josé  núñez ", documento: "00123456", telefono: "71234567", correo: "MARIA@DOMINIO.COM" },
+    existentes,
+  ),
+  {
+    nombre: "Ya existe un cliente registrado con este nombre completo.",
+    documento: "Ya existe un cliente con esta cédula de identidad.",
+    telefono: "Ya existe un cliente registrado con este número de celular.",
+    correo: "Ya existe un cliente registrado con este correo electrónico.",
+  },
+);
+assert.deepEqual(
+  erroresDuplicadosCliente(
+    { nombre: "María José Núñez", documento: "00123456", telefono: "71234567", correo: "maria@dominio.com" },
+    existentes,
+    1,
+  ),
+  {},
+);
+assert.deepEqual(
+  erroresDuplicadosCliente(
+    { nombre: "Carlos Pérez", documento: "98765432", telefono: "79998888", correo: "carlos@dominio.com" },
+    existentes,
+  ),
+  {},
+);
+
+console.log("OK: nombre, cédula, vencimiento CI, domicilio, negocio, Google Maps, actividad, referencias, bienes, teléfono, correo y unicidad");

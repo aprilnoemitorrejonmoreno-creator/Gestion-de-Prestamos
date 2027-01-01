@@ -1,4 +1,4 @@
-import { erroresCliente, camposExtendidosCliente } from "./public/cliente.mjs";
+import { erroresCliente, camposExtendidosCliente, erroresDuplicadosCliente } from "./public/cliente.mjs";
 import { correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } from "./public/correo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
@@ -526,15 +526,21 @@ export async function shared(path, req, b, cents) {
       const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date());
       const [errorCliente] = Object.values(erroresCliente(b, { hoy }));
       if (errorCliente) fail(400, errorCliente);
-      const correoCliente = b.correo?.trim() || null;
+      const correoCliente = b.correo?.trim().toLowerCase() || null;
       if (correoCliente) await verificarDominioMx(correoCliente);
       campos = {
-        nombre: b.nombre.trim().normalize("NFC"),
+        nombre: b.nombre.trim().replace(/\s+/g, " ").normalize("NFC"),
         documento: b.documento.trim(),
         telefono: (b.telefono ?? "").trim(),
         correo: correoCliente,
         ...camposExtendidosCliente(b),
       };
+      const { data: existentes } = await client
+        .from("cartera_clientes")
+        .select("id,nombre,documento,telefono,correo");
+      const dupes = erroresDuplicadosCliente(campos, existentes || [], corregir ? b.registro : null);
+      const primerCampo = ["nombre", "documento", "telefono", "correo"].find((k) => dupes[k]);
+      if (primerCampo) fail(409, dupes[primerCampo], { campo: primerCampo });
       break;
     }
     case "/prestamos":
@@ -606,8 +612,13 @@ export async function shared(path, req, b, cents) {
   } else if (campos) {
     ({data,error} = await client.from("cartera_" + path.slice(1)).insert(campos).select("id").single());
   }
-  if (error?.code === "23505" && path === "/clientes")
-    fail(409, "Ya existe un cliente con esta cédula de identidad.");
+  if (error?.code === "23505" && path === "/clientes") {
+    const det = `${error.message || ""} ${error.details || ""}`.toLowerCase();
+    if (det.includes("nombre")) fail(409, "Ya existe un cliente registrado con este nombre completo.", { campo: "nombre" });
+    if (det.includes("telefono")) fail(409, "Ya existe un cliente registrado con este número de celular.", { campo: "telefono" });
+    if (det.includes("correo")) fail(409, "Ya existe un cliente registrado con este correo electrónico.", { campo: "correo" });
+    fail(409, "Ya existe un cliente con esta cédula de identidad.", { campo: "documento" });
+  }
   if (error?.code === "42501")
     fail(403, path === "/clientes"
       ? "No tienes permiso para registrar clientes con esta cuenta."

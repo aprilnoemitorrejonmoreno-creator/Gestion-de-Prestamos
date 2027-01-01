@@ -2281,6 +2281,47 @@ function form(title, path, html, id, record = null, cancel = false, draftToResto
   const validar = path === "clientes"
     ? validarFormularioCliente(current, { customEmailValidator: true, hoy: todayIso || null })
     : null;
+  const mostrarErrorCampoCliente = (campo, msg) => {
+    const el = current.elements[campo];
+    if (!el) return;
+    el.setAttribute("aria-invalid", "true");
+    el.dataset.dupError = "true";
+    const errEl = current.querySelector(`#error-${campo}`) || el.closest(".client-field")?.querySelector('[role="alert"]');
+    if (errEl) errEl.textContent = msg;
+  };
+  const limpiarErrorDuplicadoCliente = (campo) => {
+    const el = current.elements[campo];
+    if (!el || !el.dataset.dupError) return;
+    delete el.dataset.dupError;
+    el.setAttribute("aria-invalid", "false");
+    const errEl = current.querySelector(`#error-${campo}`) || el.closest(".client-field")?.querySelector('[role="alert"]');
+    if (errEl) errEl.textContent = "";
+  };
+  const validarDuplicadosCliente = () => {
+    if (path !== "clientes" || !erroresDuplicadosCliente) return null;
+    const vals = {
+      nombre: current.elements.nombre?.value || "",
+      documento: current.elements.documento?.value || "",
+      telefono: current.elements.telefono?.value || "",
+      correo: current.elements.correo?.value || "",
+    };
+    const dupes = erroresDuplicadosCliente(vals, data?.clientes || [], record?.id ?? null);
+    let primerCampo = null;
+    for (const campo of ["nombre", "documento", "telefono", "correo"]) {
+      if (dupes[campo]) {
+        mostrarErrorCampoCliente(campo, dupes[campo]);
+        if (!primerCampo) primerCampo = campo;
+      } else {
+        limpiarErrorDuplicadoCliente(campo);
+      }
+    }
+    return primerCampo;
+  };
+  if (path === "clientes") {
+    for (const campo of ["nombre", "documento", "telefono", "correo"]) {
+      current.elements[campo]?.addEventListener("input", () => limpiarErrorDuplicadoCliente(campo));
+    }
+  }
   let irAPasoCliente = null;
   if (path === "clientes") {
     const pages = [...current.querySelectorAll(".client-section")];
@@ -2357,6 +2398,13 @@ function form(title, path, html, id, record = null, cancel = false, draftToResto
         current.elements.correo.focus();
         return false;
       }
+      if (step === 0) {
+        const dupCampo = validarDuplicadosCliente();
+        if (dupCampo) {
+          current.elements[dupCampo]?.focus();
+          return false;
+        }
+      }
       return true;
     };
 
@@ -2410,6 +2458,12 @@ function form(title, path, html, id, record = null, cancel = false, draftToResto
       if (validarCorreoCliente && !validarCorreoCliente()) {
         irAPasoCliente?.(current.elements.correo.closest(".client-section"));
         current.elements.correo.focus();
+        return;
+      }
+      const dupCampo = validarDuplicadosCliente();
+      if (dupCampo) {
+        irAPasoCliente?.(current.elements[dupCampo]?.closest(".client-section"));
+        current.elements[dupCampo]?.focus();
         return;
       }
     }
@@ -2475,13 +2529,22 @@ function form(title, path, html, id, record = null, cancel = false, draftToResto
             : `No se pudo completar la solicitud (HTTP ${r.status}). Vuelve a intentarlo.`,
         );
       }
-      if (!r.ok && path === "clientes" && r.status === 409 && result.error?.includes("cédula")) {
-        const ci = f.elements.documento;
-        ci.setAttribute("aria-invalid", "true");
-        ci.nextElementSibling.textContent = result.error;
-        ci.focus();
-        resetSubmit();
-        return;
+      if (!r.ok && path === "clientes" && r.status === 409) {
+        const errMsg = String(result.error || "");
+        const campo = ["nombre", "documento", "telefono", "correo"].includes(result.campo)
+          ? result.campo
+          : errMsg.includes("cédula") ? "documento"
+            : errMsg.includes("nombre") ? "nombre"
+              : errMsg.includes("celular") || errMsg.includes("teléfono") ? "telefono"
+                : errMsg.includes("correo") ? "correo"
+                  : null;
+        if (campo && f.elements[campo]) {
+          irAPasoCliente?.(f.elements[campo].closest(".client-section"));
+          mostrarErrorCampoCliente(campo, errMsg);
+          f.elements[campo].focus();
+          resetSubmit();
+          return;
+        }
       }
       if (!r.ok) throw Error(result.error || `No se pudo guardar (HTTP ${r.status}).`);
     } catch (err) {
@@ -2951,11 +3014,11 @@ function restorePersistedModal() {
     clearModalState();
   }
 }
-let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, downloadXlsx, abrirSelectorMapa;
+let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, erroresDuplicadosCliente, downloadXlsx, abrirSelectorMapa;
 Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs"), import("/mapa.mjs")]).then(([module, correo, cliente, excel, mapa]) => {
     ({ downloadXlsx } = excel);
     ({ abrirSelectorMapa } = mapa);
-    ({ camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas } = cliente);
+    ({ camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, erroresDuplicadosCliente } = cliente);
     ({ correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } = correo);
     ({ dueDate, addDays } = module);
     const route = () => {
