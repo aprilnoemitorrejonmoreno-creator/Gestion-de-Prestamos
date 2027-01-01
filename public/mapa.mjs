@@ -74,7 +74,7 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
         <button type="button" data-zoom="in" aria-label="Acercar">+</button>
         <button type="button" data-zoom="out" aria-label="Alejar">−</button>
       </div>
-      <span class="map-attrib">© OpenStreetMap</span>
+      <span class="map-attrib">© Esri · Datos de calles</span>
     </div>
     <div class="map-picker-foot">
       <div class="map-coords-readout">
@@ -120,7 +120,8 @@ export function abrirSelectorMapa({ inicial = "", titulo = "Seleccionar ubicaci�
           img = document.createElement("img");
           img.alt = "";
           img.draggable = false;
-          img.src = `https://tile.openstreetmap.org/${zoom}/${wrappedTx}/${ty}.png`;
+          img.referrerPolicy = "strict-origin-when-cross-origin";
+          img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${wrappedTx}`;
           tileCache.set(key, img);
           tilesLayer.append(img);
         }

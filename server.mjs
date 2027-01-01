@@ -75,7 +75,7 @@ createServer(async (req, res) => {
     );
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; img-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://nominatim.openstreetmap.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; img-src 'self' https://server.arcgisonline.com; connect-src 'self' https://nominatim.openstreetmap.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     res.end(body);
     return;
