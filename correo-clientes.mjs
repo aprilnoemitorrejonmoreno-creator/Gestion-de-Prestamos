@@ -76,19 +76,8 @@ function wrapEmail({ title, preheader, heading, bodyHtml, footerNote }) {
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f3f7fb">
     <tr><td class="canvas" align="center" style="padding:32px 14px">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;border:1px solid #d5e2f0;border-radius:18px;border-collapse:separate">
-        <tr><td class="brand" bgcolor="#062859" style="padding:22px 28px;border-radius:17px 17px 0 0;border-bottom:3px solid #ea6a08">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-            <tr>
-              <td width="38" height="38" align="center" valign="middle" bgcolor="#0d6ec2" style="border-radius:11px">
-                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:1px;line-height:1px">
-                  <tr><td width="4" height="6"></td><td width="4"></td><td width="4"></td><td width="4"></td><td width="4" bgcolor="#ffffff"></td></tr>
-                  <tr><td height="6"></td><td></td><td bgcolor="#ffffff"></td><td></td><td bgcolor="#ffffff"></td></tr>
-                  <tr><td height="8" bgcolor="#ffffff"></td><td></td><td bgcolor="#ffffff"></td><td></td><td bgcolor="#ffffff"></td></tr>
-                </table>
-              </td>
-              <td style="padding-left:12px;font:bold 19px/24px Arial,sans-serif;color:#ffffff">Préstamos Moralba</td>
-            </tr>
-          </table>
+        <tr><td class="brand" bgcolor="#062859" align="center" style="padding:20px 28px;border-radius:17px 17px 0 0;border-bottom:3px solid #ea6a08">
+          <img src="https://prestamosmoralba.netlify.app/logo-moralba-dark.png" alt="Préstamos Moralba" width="160" height="100" style="display:block;width:160px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;margin:0 auto" />
         </td></tr>
         <tr><td class="content" align="left" style="padding:28px;font:15px/23px Arial,sans-serif;color:#385373">
           <h1 class="title" style="margin:0 0 12px;color:#062859;font:bold 24px/31px Arial,sans-serif;letter-spacing:-0.5px">${esc(heading)}</h1>
