@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import nodemailer from "nodemailer";
 import { correoValido } from "./public/correo.mjs";
+import { resumenInteres } from "./public/interes.mjs";
 
 const esc = (v) =>
   String(v ?? "")
@@ -123,7 +124,7 @@ export function armarInformePrestamo(cliente, prestamo, ajustes = {}) {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px">
       ${detailRow("Fecha de entrega", date(prestamo.inicio))}
       ${detailRow("Capital prestado", money(prestamo.capital))}
-      ${detailRow("Interés acordado", prestamo.tasa ? `${prestamo.tasa / 100}% (${money(interest)})` : "Sin interés (0%)")}
+      ${detailRow("Interés acordado", prestamo.tasa ? `${resumenInteres(prestamo)} (${money(interest)})` : "Sin interés (0%)")}
       ${detailRow("Total a pagar", money(prestamo.total), true)}
       ${tolerancia > 0 ? detailRow("Días de tolerancia", `${tolerancia} ${tolerancia === 1 ? "día" : "días"}`) : ""}
     </table>
@@ -147,7 +148,7 @@ export function armarInformePrestamo(cliente, prestamo, ajustes = {}) {
     `Aquí tienes el detalle de tu préstamo en Préstamos Moralba:`,
     `- Fecha de entrega: ${date(prestamo.inicio)}`,
     `- Capital prestado: ${money(prestamo.capital)}`,
-    `- Interés acordado: ${prestamo.tasa ? `${prestamo.tasa / 100}% (${money(interest)})` : "Sin interés (0%)"}`,
+    `- Interés acordado: ${prestamo.tasa ? `${resumenInteres(prestamo)} (${money(interest)})` : "Sin interés (0%)"}`,
     `- Total acordado: ${money(prestamo.total)}`,
     `- Forma de pago: ${planLabel(prestamo)}`,
     ...(tolerancia > 0 ? [`- Días de tolerancia: ${tolerancia}`] : []),
@@ -203,6 +204,7 @@ export function armarComprobantePago(cliente, prestamo, pago, ajustes = {}) {
     </table>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:14px">
       ${detailRow("Fecha de entrega del préstamo", date(prestamo.inicio))}
+      ${detailRow("Interés del préstamo", resumenInteres(prestamo))}
       ${detailRow("Fecha de pago", date(pago.fecha))}
       ${detailRow("Capital aplicado", money(principal))}
       ${detailRow("Interés aplicado", money(interest))}
@@ -219,6 +221,7 @@ export function armarComprobantePago(cliente, prestamo, pago, ajustes = {}) {
       ? `Confirmamos el pago final de tu préstamo del ${date(prestamo.inicio)}. No queda saldo pendiente.`
       : `Confirmamos la recepción de tu pago para el préstamo del ${date(prestamo.inicio)}.`,
     `- Monto pagado: ${money(pago.importe)}`,
+    `- Interés del préstamo: ${resumenInteres(prestamo)}`,
     `- Fecha: ${date(pago.fecha)}`,
     `- Capital aplicado: ${money(principal)}`,
     `- Interés aplicado: ${money(interest)}`,
@@ -324,7 +327,7 @@ export function armarPrestamoActualizado(cliente, prestamo, ajustes = {}, motivo
     ${motivoBox(motivo)}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 16px;border-collapse:collapse">
       ${detailRow("Capital", money(prestamo.capital))}
-      ${detailRow("Interés acordado", `${prestamo.tasa / 100}% (${money(interest)})`)}
+      ${detailRow("Interés acordado", prestamo.tasa ? `${resumenInteres(prestamo)} (${money(interest)})` : "Sin interés (0%)")}
       ${detailRow("Total actualizado", money(prestamo.total), true)}
       ${detailRow("Saldo pendiente", money(prestamo.saldo), true)}
       ${detailRow("Plan", planLabel(prestamo))}
@@ -343,7 +346,7 @@ export function armarPrestamoActualizado(cliente, prestamo, ajustes = {}, motivo
     `Hola ${cliente.nombre}, tu préstamo del ${date(prestamo.inicio)} fue actualizado.`,
     motivo ? `Motivo: ${motivo}` : "",
     `Capital: ${money(prestamo.capital)}`,
-    `Interés: ${prestamo.tasa / 100}% (${money(interest)})`,
+    `Interés: ${prestamo.tasa ? `${resumenInteres(prestamo)} (${money(interest)})` : "Sin interés (0%)"}`,
     `Total actualizado: ${money(prestamo.total)}`,
     `Saldo pendiente: ${money(prestamo.saldo)}`,
     `Plan: ${planLabel(prestamo)}`,
@@ -401,6 +404,7 @@ export function armarPagoActualizado(cliente, prestamo, pago, ajustes = {}, moti
     <p style="margin:0 0 14px">Hola <strong>${esc(cliente.nombre)}</strong>, te informamos que tu pago del <strong>${esc(date(pago.fecha))}</strong> (préstamo del <strong>${esc(date(prestamo.inicio))}</strong>) fue actualizado.</p>
     ${motivoBox(motivo)}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 16px;border-collapse:collapse">
+      ${detailRow("Préstamo / interés", resumenInteres(prestamo))}
       ${detailRow("Fecha del pago", date(pago.fecha))}
       ${detailRow("Importe actualizado", money(pago.importe), true)}
       ${detailRow("Aplicado a capital", money(split.principal))}

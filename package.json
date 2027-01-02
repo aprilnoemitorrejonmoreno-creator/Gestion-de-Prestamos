@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
-    "test": "node pruebas-cliente.mjs && node pruebas-correo.mjs && node pruebas-correo-clientes.mjs && node pruebas-excel.mjs && node pruebas-rls.mjs"
+    "test": "node pruebas-cliente.mjs && node pruebas-correo.mjs && node pruebas-correo-clientes.mjs && node pruebas-excel.mjs && node pruebas-interes.mjs && node pruebas-rls.mjs"
   },
   "private": true
 }

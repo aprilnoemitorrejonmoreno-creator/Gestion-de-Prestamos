@@ -147,15 +147,15 @@ await assert.rejects(change("pagos",{importe:84001,fecha:"2024-02-03"},1),/super
 await assert.rejects(change("prestamos",{...terms,capital:2000},1),/menor/);
 await assert.rejects(change("prestamos",{...terms,inicio:"2024-02-04",primera:"2024-03-01"},1),/posterior/);
 for(const tipo of ["pagos","prestamos"]) {
-  await assert.rejects(change(tipo,{},1,true),/Sin permiso/);
   await assert.rejects(run("update public.cartera_"+tipo+" set anulado=true"),/permission denied/);
 }
-await run("set test.actor='1'");
+// La cuenta invitada (puesto 2) ahora también puede anular pagos y préstamos por RPC.
 await assert.rejects(change("prestamos",{},1,true),/primero los pagos/);
 await change("pagos",{},1,true);
 assert.equal((await state()).prestamos[0].saldo,84000);
 await run("insert into public.cartera_pagos(prestamo,importe,fecha) values(1,5000,'2024-02-03')");
 const nuevo=(await state()).prestamos[0].pagos[0];
+await run("set test.actor='1'");
 await change("pagos",{},0,true,nuevo.id);
 await change("prestamos",{},1,true);
 assert.equal((await state()).prestamos.length,0);
@@ -180,6 +180,36 @@ await run("reset role");
 assert.deepEqual((await db.query("select id from auth.users")).rows,[{id:1}]);
 assert.equal((await db.query("select count(*)::int as n from cartera_priv.autores_historicos")).rows[0].n,2);
 assert.equal((await db.query("select count(*)::int as n from public.cartera_auditoria where actor=2")).rows[0].n>0,true);
+// Verifica cálculo de interés simple en PostgreSQL (mensual, anual, fijo, plazo parcial y pagos).
+await run("set role authenticated; set test.actor='1'");
+await run("insert into public.cartera_prestamos(cliente,capital,tasa,tipo_interes,plazo_meses,inicio,primera,numero,plan) values(1,100000,1000,'mensual',6,'2024-01-01','2024-02-01',6,'monthly')");
+await run("insert into public.cartera_prestamos(cliente,capital,tasa,tipo_interes,plazo_meses,inicio,primera,numero,plan) values(1,100000,1000,'anual',6,'2024-01-01','2024-02-01',6,'monthly')");
+await run("insert into public.cartera_prestamos(cliente,capital,tasa,tipo_interes,plazo_meses,inicio,primera,numero,plan) values(1,100000,1000,'fijo',6,'2024-01-01','2024-02-01',6,'monthly')");
+await run("insert into public.cartera_prestamos(cliente,capital,tasa,tipo_interes,plazo_meses,inicio,primera,numero,plan) values(1,100000,1000,'mensual',1.5,'2024-01-01','2024-01-16',3,'fortnight')");
+await run("insert into public.cartera_prestamos(cliente,capital,tasa,tipo_interes,plazo_meses,inicio,primera,numero,plan) values(1,100000,1000,'anual',1.5,'2024-01-01','2024-01-16',3,'fortnight')");
+const totalesInteres = (await db.query("select tipo_interes, plazo_meses::text as p, total::bigint::int as total from public.cartera_prestamos where not anulado order by id")).rows;
+assert.deepEqual(totalesInteres, [
+  { tipo_interes: "mensual", p: "6.00", total: 160000 },
+  { tipo_interes: "anual", p: "6.00", total: 105000 },
+  { tipo_interes: "fijo", p: "6.00", total: 110000 },
+  { tipo_interes: "mensual", p: "1.50", total: 115000 },
+  { tipo_interes: "anual", p: "1.50", total: 101250 },
+]);
+// Pago parcial anticipado y pago final completo sobre el préstamo mensual de 1.600 BOB.
+const idMensual = (await db.query("select id from public.cartera_prestamos where not anulado and tipo_interes='mensual' and plazo_meses=6")).rows[0].id;
+await run(`insert into public.cartera_pagos(prestamo,importe,fecha) values(${idMensual},50000,'2024-01-10')`);
+assert.equal((await state()).prestamos.find(x => x.id === idMensual).saldo, 110000);
+await run(`insert into public.cartera_pagos(prestamo,importe,fecha) values(${idMensual},110000,'2024-01-20')`);
+assert.equal((await state()).prestamos.find(x => x.id === idMensual).saldo, 0);
+// Edición mediante cartera_corregir recalculando correctamente.
+const idAnual = (await db.query("select id from public.cartera_prestamos where not anulado and tipo_interes='anual' and plazo_meses=6")).rows[0].id;
+await db.query("select public.cartera_corregir('prestamos',$1,0,false,'Cambio a fijo',$2::jsonb)", [
+  idAnual,
+  JSON.stringify({ capital: 100000, tasa: 1000, tipo_interes: "fijo", plazo_meses: 6, inicio: "2024-01-01", primera: "2024-02-01", numero: 6, plan: "monthly" }),
+]);
+assert.equal((await db.query("select total::bigint::int as total from public.cartera_prestamos where id=$1", [idAnual])).rows[0].total, 110000);
+await run("reset role");
+console.log("OK: interés simple en PostgreSQL (mensual, anual, fijo, plazo parcial, pagos y edición)");
 console.log("OK: baja de Auth y conservación de autores y operaciones");
 console.log("OK: correcciones, saldos, anulaciones y bloqueo");
 await db.close();

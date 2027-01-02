@@ -1,4 +1,5 @@
 import { erroresCliente, camposExtendidosCliente, erroresDuplicadosCliente } from "./public/cliente.mjs";
+import { esTipoInteresValido, plazoSugeridoMeses } from "./public/interes.mjs";
 import { correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio } from "./public/correo.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
@@ -543,17 +544,29 @@ export async function shared(path, req, b, cents) {
       if (primerCampo) fail(409, dupes[primerCampo], { campo: primerCampo });
       break;
     }
-    case "/prestamos":
+    case "/prestamos": {
+      if (!["weekly", "fortnight", "monthly"].includes(b.plan))
+        fail(400, "Solo se permiten cuotas semanales, quincenales o mensuales.");
+      const numero = Number(b.numero);
+      if (!Number.isInteger(numero) || numero < 2 || numero > 360)
+        fail(400, "El préstamo debe tener entre 2 y 360 cuotas.");
+      const tipoInteres = b.tipo_interes ?? "mensual";
+      if (!esTipoInteresValido(tipoInteres))
+        fail(400, "Selecciona un tipo de interés válido (Mensual o Anual).");
+      const plazoMeses = plazoSugeridoMeses(b.plan, numero);
       campos = {
         ...(corregir ? {} : {cliente: Number(b.cliente)}),
         capital: cents(b.capital),
         tasa: cents(b.tasa, 0),
+        tipo_interes: tipoInteres,
+        plazo_meses: plazoMeses,
         inicio: b.inicio,
         primera: b.primera,
-        numero: Number(b.numero),
+        numero,
         plan: b.plan,
       };
       break;
+    }
     case "/pagos":
       campos = {
         prestamo: Number(b.id),
@@ -563,19 +576,29 @@ export async function shared(path, req, b, cents) {
         nota: (b.nota || "").trim(),
       };
       break;
-    case "/ajustes":
+    case "/ajustes": {
+      if (b.plan !== undefined && !["weekly", "fortnight", "monthly"].includes(b.plan))
+        fail(400, "Solo se permiten cuotas semanales, quincenales o mensuales.");
+      let avisoDias;
+      if (b.aviso_dias !== undefined && b.aviso_dias !== "") {
+        avisoDias = Number(b.aviso_dias);
+        if (!Number.isInteger(avisoDias) || avisoDias < 0 || avisoDias > 60)
+          fail(400, "Los días de aviso próximo deben estar entre 0 y 60.");
+      }
       const query = client
         .from("cartera_ajustes")
         .update({
           ...(b.tasa_inicial === undefined ? {} : { tasa_inicial: cents(b.tasa_inicial, 0) }),
-          dias: Number(b.dias),
+          dias: b.dias === undefined ? 0 : Number(b.dias),
           metodo: b.metodo,
-          plan: b.plan,
+          ...(b.plan === undefined ? {} : { plan: b.plan }),
+          ...(avisoDias === undefined ? {} : { aviso_dias: avisoDias }),
           simbolo: "BOB",
         })
         .eq("id", 1);
       ({ data, error } = await query.select("id").single());
       break;
+    }
     default:
       fail(404, "Ruta desconocida.");
   }

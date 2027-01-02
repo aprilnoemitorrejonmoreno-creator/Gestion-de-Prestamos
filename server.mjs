@@ -48,7 +48,7 @@ createServer(async (req, res) => {
   }
   if (
     req.method === "GET" &&
-    ["/", "/favicon.svg", "/manifest.webmanifest", "/fonts/plus-jakarta-sans.woff2", "/cartera-social.png", "/logo-moralba.png", "/logo-moralba-dark.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs", "/excel.mjs", "/mapa.mjs"].includes(path)
+    ["/", "/favicon.svg", "/manifest.webmanifest", "/fonts/plus-jakarta-sans.woff2", "/cartera-social.png", "/logo-moralba.png", "/logo-moralba-dark.png", "/tema.js", "/app.js", "/style.css", "/calendario.mjs", "/cliente.mjs", "/correo.mjs", "/excel.mjs", "/interes.mjs", "/mapa.mjs"].includes(path)
   ) {
     res.setHeader(
       "Content-Type",
@@ -66,6 +66,7 @@ createServer(async (req, res) => {
         "/correo.mjs": "text/javascript",
         "/excel.mjs": "text/javascript",
         "/calendario.mjs": "text/javascript",
+        "/interes.mjs": "text/javascript",
         "/mapa.mjs": "text/javascript",
         "/style.css": "text/css",
       }[path] + (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".woff2") ? "" : "; charset=utf-8"),

@@ -4265,3 +4265,24 @@ dialog form .cw-tab {
 }
 .combo-empty strong { color:var(--ink); }
 [data-theme=dark] .combo-list { box-shadow:0 18px 42px rgb(0 0 0 / 50%); }
+.interest-help {
+  margin:-4px 0 4px;padding:9px 12px;border-radius:10px;
+  font-size:12.5px;line-height:1.45;
+  color:#2b537e;background:#eef5fc;border:1px solid #cfe2f5;
+}
+[data-theme=dark] .interest-help {
+  color:#b9dafc;background:#0e2a4d;border-color:#264c78;
+}
+.badge.Pronto {
+  background:#fef0e4;color:#b84d00;border:1px solid #f6c49a;
+}
+[data-theme=dark] .badge.Pronto {
+  background:#3b220d;color:#ffb474;border-color:#7c4316;
+}
+.due-row.is-soon .movement {
+  border-left:3px solid #ea6a08;
+  background:color-mix(in srgb,#ea6a08 6%,var(--surface));
+}
+[data-theme=dark] .due-row.is-soon .movement {
+  background:color-mix(in srgb,#ea6a08 11%,var(--surface));
+}

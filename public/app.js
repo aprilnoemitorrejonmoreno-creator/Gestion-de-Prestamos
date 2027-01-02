@@ -46,7 +46,9 @@ const methods = {
   capital: "Capital primero",
   interes: "Intereses primero",
 };
-const paymentOptions = `<option value="single">Pago único</option><option value="weekly">Cuotas semanales</option><option value="fortnight">Cuotas quincenales (15 días)</option><option value="monthly">Cuotas mensuales</option>`;
+const ALLOWED_PLANS = new Set(["weekly", "fortnight", "monthly"]);
+const safePlan = (v) => (ALLOWED_PLANS.has(v) ? v : "monthly");
+const paymentOptions = `<option value="weekly">Cuotas semanales</option><option value="fortnight">Cuotas quincenales (15 días)</option><option value="monthly">Cuotas mensuales</option>`;
 function userMessage(error) {
   if (error instanceof DOMException)
     return "La solicitud tardó demasiado. Actualiza la página antes de reintentar para evitar duplicados.";
@@ -63,17 +65,16 @@ function settings() {
     "Parámetros del negocio",
     "ajustes",
     `
- <label class="wide">Forma de pago inicial<select name="plan">${paymentOptions}</select></label>
  <label class="wide">Interés predeterminado (%)<input name="tasa_inicial" type="number" required min="0" max="100" step="0.01" value="${(prefs.tasa_inicial ?? 0) / 100}" aria-describedby="rate-help"></label>
  <p id="rate-help">Solo se aplica a préstamos nuevos. Puedes cambiarlo en cada préstamo o poner 0 para prestar sin interés.</p>
- <label class="wide">Días de tolerancia<input name="dias" type="number" required min="0" max="365" value="${prefs.dias}"></label>
- <p id="example"></p>
+ <label class="wide">Días de aviso de vencimiento próximo<input name="aviso_dias" type="number" required min="0" max="60" value="${prefs.aviso_dias ?? 3}" aria-describedby="alert-help"></label>
+ <p id="alert-help"></p>
  <label class="wide">Distribución de pagos<select name="metodo">${Object.entries(
    methods,
  )
    .map(([k, v]) => `<option value="${k}">${v}</option>`)
    .join("")}</select></label>
- <p id="rule"></p><p>La tolerancia y el reparto se aplican también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>`,
+ <p id="rule"></p><p>El reparto se aplica también a los préstamos y pagos anteriores. Los importes y saldos no cambian.</p>`,
   );
   const prefsCard = main.querySelector("section.prefs");
   const grid = document.createElement("div");
@@ -82,19 +83,18 @@ function settings() {
   summary.className = "panel prefs-summary";
   summary.setAttribute("aria-label", "Vista previa de reglas activas");
   summary.innerHTML = `<h2>${icon("resumen")}Reglas activas</h2>
-    <p class="prefs-lead">Resumen en tiempo real de cómo se calcularán los nuevos préstamos y vencimientos.</p>
+    <p class="prefs-lead">Resumen en tiempo real de cómo se calcularán los nuevos préstamos y pagos.</p>
     <dl class="prefs-dl">
       <div><dt>Moneda</dt><dd>BOB (Bolivianos)</dd></div>
-      <div><dt>Forma de pago</dt><dd id="sum-plan"></dd></div>
       <div><dt>Interés inicial</dt><dd id="sum-rate"></dd></div>
-      <div><dt>Tolerancia</dt><dd id="sum-days"></dd></div>
+      <div><dt>Aviso próximo</dt><dd id="sum-alert"></dd></div>
       <div><dt>Distribución</dt><dd id="sum-method"></dd></div>
     </dl>
     <div class="prefs-note">Los cambios se registran en <strong>Auditoría</strong> y se comparten automáticamente entre las cuentas con acceso.</div>`;
   prefsCard.replaceWith(grid);
   grid.append(prefsCard, summary);
   const f = grid.querySelector("form");
-  for (const key of ["plan", "metodo"]) f.elements[key].value = prefs[key];
+  f.elements.metodo.value = prefs.metodo;
   const savedAjustes = readUiState().ajustesDraft;
   const hasSavedAjustes = savedAjustes && typeof savedAjustes === "object" &&
     Object.entries(savedAjustes).some(([k, v]) => f.elements[k] && String(f.elements[k].value) !== String(v));
@@ -103,12 +103,13 @@ function settings() {
     restoreFormFields(f, savedAjustes);
     restoringDraft = false;
   }
-  const planLabels = { single: "Pago único", weekly: "Semanal", fortnight: "Quincenal (15 días)", monthly: "Mensual" };
   f.oninput = () => {
-    const days = Number(f.dias.value);
     const rate = Number(f.tasa_inicial.value);
-    q("#example").textContent = f.dias.validity.valid
-      ? `Si vence hoy y queda saldo, figurará como atrasado desde el ${date(addDays(data.hoy, days + 1))}.`
+    const alertDays = Number(f.aviso_dias.value);
+    q("#alert-help").textContent = f.aviso_dias.validity.valid
+      ? alertDays === 0
+        ? "Solo se resaltarán las cuotas que vencen hoy."
+        : `Se resaltarán las cuotas que vencen hoy o en los próximos ${alertDays} ${alertDays === 1 ? "día" : "días"}.`
       : "";
     q("#rule").textContent = {
       proporcional:
@@ -118,16 +119,16 @@ function settings() {
       interes:
         "Primero se cubren los intereses acordados. El resto se aplica al capital.",
     }[f.metodo.value];
-    q("#sum-plan").textContent = planLabels[f.plan.value] || f.plan.value;
     q("#sum-rate").textContent = Number.isFinite(rate) ? `${rate}%` : "0%";
-    q("#sum-days").textContent = Number.isFinite(days) ? (days === 0 ? "Sin tolerancia" : `${days} ${days === 1 ? "día" : "días"}`) : "—";
+    q("#sum-alert").textContent = Number.isFinite(alertDays)
+      ? (alertDays === 0 ? "Solo hoy" : `${alertDays} ${alertDays === 1 ? "día" : "días"} antes`)
+      : "—";
     q("#sum-method").textContent = methods[f.metodo.value] || f.metodo.value;
     if (!restoringDraft) {
       const vals = collectFormValues(f);
       const same =
-        vals.plan === String(prefs.plan) &&
         vals.metodo === String(prefs.metodo) &&
-        String(vals.dias) === String(prefs.dias) &&
+        String(vals.aviso_dias) === String(prefs.aviso_dias ?? 3) &&
         Number(vals.tasa_inicial) === Number((prefs.tasa_inicial ?? 0) / 100);
       saveUiState({ ajustesDraft: same ? null : vals });
     }
@@ -730,7 +731,7 @@ function totals(loans, overview = false) {
 }
 function paymentActions(x) {
   return `<div class="correction-actions">${btn("editar-pago","Editar",x.id)}
-    ${data.puesto === 1 ? btn("anular-pago","Anular",x.id,"void-action") : ""}</div>`;
+    ${btn("anular-pago","Anular",x.id,"void-action")}</div>`;
 }
 function paymentDate(x) {
   return (
@@ -1042,7 +1043,7 @@ function startupError() {
   if (q("#exit")) q("#exit").onclick = confirmLogout;
 }
 function canOpen(key, account = data) {
-  return Object.hasOwn(pages, key) && (key !== "invitaciones" || account.puesto === 1);
+  return Object.hasOwn(pages, key) && key !== "invitaciones";
 }
 function shell(user, exit) {
   document.body.classList.remove("locked", "welcome");
@@ -1073,7 +1074,7 @@ function shell(user, exit) {
   const moreSheet = document.createElement("dialog");
   moreSheet.className = "more-sheet";
   moreSheet.setAttribute("aria-label", "Más opciones");
-  const secondaryKeys = ["auditoria", "invitaciones", "ajustes", "perfil"];
+  const secondaryKeys = ["auditoria", "ajustes", "perfil"];
   const renderMore = () => {
     const name = data?.nombre || user;
     moreSheet.innerHTML = `<div class="row"><h2>Más opciones</h2>${btn("cerrar-mas", "Cerrar ×")}</div>
@@ -1199,15 +1200,24 @@ function monthlyCollections(receipts) {
     ${total ? "" : "<p>Sin pagos registrados en este período.</p>"}</section>`;
 }
 
+function isUpcomingDue(x) {
+  if (!x.saldo || !data?.hoy) return false;
+  const aviso = Number(data?.ajustes?.aviso_dias ?? 3);
+  if (!Number.isFinite(aviso) || aviso < 0) return false;
+  if (x.fecha < data.hoy) return false;
+  return x.fecha <= addDays(data.hoy, aviso);
+}
 function installmentState(x) {
   if (!x.saldo) return "Pagada";
   if ((x.limite ?? x.fecha)<data.hoy) return "Atrasada";
   if (x.fecha<data.hoy) return "En tolerancia";
+  if (x.fecha===data.hoy) return "Vence hoy";
+  if (isUpcomingDue(x)) return "Por vencer";
   return x.saldo<x.importe ? "Parcial" : "Pendiente";
 }
 function installmentBadge(x) {
   const state = installmentState(x);
-  const color = !x.saldo ? "Pagado" : state==="Atrasada" ? "Atrasado" : "Activo";
+  const color = !x.saldo ? "Pagado" : state==="Atrasada" ? "Atrasado" : (state==="Vence hoy" || state==="Por vencer") ? "Pronto" : "Activo";
   return `<span class="badge ${color}">${state}</span>`;
 }
 
@@ -1231,7 +1241,8 @@ function duePanel() {
       const dueText = x.fecha === data.hoy ? "hoy" : date(x.fecha);
       const msg = `Hola ${c.nombre}, te recordamos la cuota ${i + 1} de tu préstamo del ${date(p.inicio)} por ${money(x.saldo || x.importe)} (${dueWord.toLowerCase()} ${dueText}). — Préstamos Moralba`;
       const wa = x.saldo ? whatsappUrl(c.telefono, msg) : "";
-      return `<div class="due-row">
+      const soon = isUpcomingDue(x);
+      return `<div class="due-row${soon ? " is-soon" : ""}">
         <button class="movement" data-a="ver" data-id="${p.id}">
           <span>${esc(c.nombre)}<small>Cuota ${i+1} · ${dueWord} ${dueText}</small></span>
           <span><b>${money(x.saldo||x.importe)}</b>${installmentBadge(x)}</span>
@@ -1294,14 +1305,16 @@ function changeSummary(info) {
     actividad_economica:"Actividad económica", actividad_inicio:"Inicio actividad",
     referencia_familiar:"Referencia familiar", referencia_comercial:"Referencia comercial",
     conyuge:"Cónyuge", bienes_hogar:"Bienes del hogar", bienes_negocio:"Bienes del negocio",
-    capital:"Capital", tasa:"Interés", numero:"Cuotas", plan:"Forma de pago",
-    inicio:"Entrega", primera:"Primer vencimiento", total:"Total", fecha:"Fecha", nota:"Nota", importe:"Importe",
+    capital:"Capital", tasa:"Interés", tipo_interes:"Tipo de interés", plazo_meses:"Plazo (meses)", numero:"Cuotas", plan:"Forma de pago",
+    inicio:"Entrega", primera:"Primer vencimiento", total:"Total", fecha:"Fecha", nota:"Nota", importe:"Importe", aviso_dias:"Días de aviso próximo",
   };
   function value(key, v) {
     if (v == null || v === "") return "—";
     if (["capital","total","importe"].includes(key)) return money(v);
     if (["fecha","inicio","primera","documento_vencimiento","actividad_inicio"].includes(key)) return date(v);
     if (key === "tasa") return v/100 + "%";
+    if (key === "tipo_interes") return etiquetaTipoInteres ? etiquetaTipoInteres(v) : v;
+    if (key === "plazo_meses") return formatPlazoMeses ? formatPlazoMeses(v) : v + " meses";
     if (key === "plan") return {single:"Pago único",weekly:"Semanal",fortnight:"Quincenal",monthly:"Mensual"}[v];
     return esc(v);
   }
@@ -1371,7 +1384,7 @@ function render() {
   });
   const moreTab = q("#more-tab");
   if (moreTab) {
-    const inMore = ["auditoria", "invitaciones", "ajustes", "perfil"].includes(page);
+    const inMore = ["auditoria", "ajustes", "perfil"].includes(page);
     moreTab.classList.toggle("on", inMore);
     moreTab.setAttribute("aria-current", inMore ? "page" : "false");
   }
@@ -1661,7 +1674,7 @@ function kardex(c, loan) {
         date(x.fecha),
         "#" + x.prestamo,
         x.id ? (x.balance ? "Abono" : "Pago final") : "Desembolso",
-        x.nota || (x.id ? "" : "Interés pactado"),
+        x.nota || (x.id ? "" : `Interés pactado · ${resumenInteres(data.prestamos.find(l => l.id === x.prestamo))}`),
         { type: "money", v: x.importe / 100 },
         { type: "money", v: x.principal / 100 },
         { type: "money", v: x.interest / 100 },
@@ -1686,7 +1699,7 @@ function kardex(c, loan) {
           <tbody>${visible.map(x => `<tr>
             <td>${date(x.fecha)}</td>
             <td>${date(data.prestamos.find(l => l.id === x.prestamo)?.inicio || x.fecha)}</td>
-            <td>${x.id ? (x.balance ? "Abono" : "Pago final") + (x.nota ? " · " + esc(x.nota) : "") : "Desembolso"}</td>
+            <td>${x.id ? (x.balance ? "Abono" : "Pago final") + (x.nota ? " · " + esc(x.nota) : "") : "Desembolso · " + esc(resumenInteres(data.prestamos.find(l => l.id === x.prestamo)))}</td>
             <td>${money(x.importe)}</td>
             <td>${money(x.principal)}</td>
             <td>${money(x.interest)}${x.id ? "" : " (Pactado)"}</td>
@@ -1707,7 +1720,7 @@ function kardex(c, loan) {
           visible.map(x => [
             date(x.fecha), btn("ver", date(data.prestamos.find(l => l.id === x.prestamo)?.inicio || x.fecha), x.prestamo, "link"),
             x.id ? (x.balance ? "Abono" : "Pago final") +
-              (x.nota ? `<small>${esc(x.nota)}</small>` : "") : "Desembolso",
+              (x.nota ? `<small>${esc(x.nota)}</small>` : "") : `Desembolso<small>${esc(resumenInteres(data.prestamos.find(l => l.id === x.prestamo)))}</small>`,
             money(x.importe), money(x.principal),
             money(x.interest) + (x.id ? "" : "<small>Pactado</small>"),
             `<b>${money(x.balance)}</b>`,
@@ -1721,11 +1734,11 @@ function detail(p) {
   setViewModal("ver", p.id);
   modal(
     "Préstamo · " + date(p.inicio),
-    `<h3>${esc(client(p.cliente).nombre)} · ${badge(p)}</h3><p>Entrega ${date(p.inicio)} · Vencimiento ${date(p.cuotas.at(-1).fecha)}<br>${plan(p)} · ${p.tasa ? "Interés " + p.tasa / 100 + "%" : "Sin interés"}</p>${totals([p])}
+    `<h3>${esc(client(p.cliente).nombre)} · ${badge(p)}</h3><p>Entrega ${date(p.inicio)} · Vencimiento ${date(p.cuotas.at(-1).fecha)}<br>${plan(p)} · ${esc(resumenInteres(p))}</p>${totals([p])}
  ${p.vencido ? "<p>Atrasado " + money(p.vencido) + "</p>" : ""}
  <div class="loan-detail-actions">
    <div class="actions primary-tier">${p.saldo ? btn("pagar", "Registrar pago", p.id, "primary") : ""}${btn("kardex", "Kardex", p.id)}${btn("imprimir-prestamo", "Imprimir / PDF", p.id)}${btn("ficha", "Ver ficha", p.cliente)}${btn("editar-prestamo","Editar",p.id)}</div>
-   ${data.puesto === 1 ? `<div class="danger-tier">${btn("anular-prestamo","Anular préstamo",p.id,"void-action")}</div>` : ""}
+   <div class="danger-tier">${btn("anular-prestamo","Anular préstamo",p.id,"void-action")}</div>
  </div>
  <h3>Pagos</h3>${
    p.pagos.length
@@ -2042,10 +2055,18 @@ function loanSteps(f, hooks = {}) {
     if (step===3) {
       const c = client(Number(f.cliente.value));
       if (c) {
-        const summary = [["Cliente",c.nombre+" · "+c.documento],["Entrega",date(f.inicio.value)],
-          ["Interés acordado",f.tasa.value+" %"],["Forma de pago",f.plan.selectedOptions[0].textContent],
-          ...(f.plan.value==="single" ? [["Vencimiento",date(f.primera.value)]] :
-            [["Primera cuota",date(f.primera.value)],["Última cuota",date(dueDate(f.primera.value,Number(f.numero.value)-1,f.plan.value))]])];
+        const tipoInt = f.elements.tipo_interes?.value || "mensual";
+        const plazoVal = plazoSugeridoMeses(f.plan.value, f.numero.value);
+        const summary = [
+          ["Cliente", c.nombre + " · " + c.documento],
+          ["Entrega", date(f.inicio.value)],
+          ["Tipo de interés", etiquetaTipoInteres(tipoInt)],
+          ["Tasa de interés", f.tasa.value + " %"],
+          ["Plazo", formatPlazoMeses(plazoVal)],
+          ["Forma de pago", f.plan.selectedOptions[0].textContent],
+          ["Primera cuota", date(f.primera.value)],
+          ["Última cuota", date(dueDate(f.primera.value, Number(f.numero.value) - 1, f.plan.value))],
+        ];
         f.querySelector(".loan-review").innerHTML = summary.map(([name,value])=>
           `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("");
         const prevNotify = f.querySelector(".notify-option");
@@ -2673,7 +2694,6 @@ function handleAction(a, id, draftToRestore = null) {
   if (a === "imprimir-cliente") return printClientStatement(client(id));
   if (a === "imprimir-prestamo") return printLoanStatement(p);
   if (a === "editar-cliente") return form("Editar cliente","clientes",camposCliente + '<label class="wide notify-option notify-check" id="client-notify-wrap" hidden><input type="checkbox" name="notificar" checked><span id="client-notify-text"></span></label>',id,client(id),false,draftToRestore);
-  if (a.startsWith("anular-") && data.puesto !== 1) return;
   if (a === "anular-prestamo") {
     if (p.pagos.length) return modal("Préstamo con pagos", `<div class="dialog-empty warn">
       <span class="dialog-empty-icon">${icon("auditoria")}</span>
@@ -2743,7 +2763,12 @@ function handleAction(a, id, draftToRestore = null) {
       </div>`) +
         '</section><section class="loan-section wide"><h3 tabindex="-1">Condiciones del préstamo</h3>' +
         input("Capital prestado (BOB)", "capital", "number", amount) +
-        input("Interés acordado (%)","tasa","number",'required value="0" min="0" max="100" step="0.01"') +
+        input("Tasa de interés (%)","tasa","number",'required value="0" min="0" max="100" step="0.01"') +
+        `<label class="wide">Tipo de interés<select name="tipo_interes">
+          <option value="mensual">Mensual</option>
+          <option value="anual">Anual</option>
+        </select></label>` +
+        `<p id="interest-help" class="interest-help wide" aria-live="polite"></p>` +
         input(
           "Fecha de entrega",
           "inicio",
@@ -2752,8 +2777,8 @@ function handleAction(a, id, draftToRestore = null) {
         ) +
         `<label>Forma de pago<select name="plan">${paymentOptions}</select></label>` +
         '</section><section class="loan-section wide"><h3 tabindex="-1">Fechas y cuotas</h3>' +
-        '<label><span id="due">Fecha de pago acordada</span><input type="date" name="primera" required></label>' +
-        '<label hidden id="count">Número de cuotas<input type="number" name="numero" required min="1" max="360" value="1"></label>' +
+        '<label><span id="due">Fecha de la primera cuota</span><input type="date" name="primera" required></label>' +
+        '<label id="count">Número de cuotas<input type="number" name="numero" required min="2" max="360" value="2"></label>' +
         '<div id="auto-due-note" class="auto-due-note wide" hidden></div>' +
         '<div id="dates" class="wide"></div></section>' +
         (editing ? "" : '<section class="loan-section wide"><h3 tabindex="-1">Revisa antes de guardar</h3><dl class="loan-review wide"></dl></section>') +
@@ -2765,20 +2790,29 @@ function handleAction(a, id, draftToRestore = null) {
     if (editing) f.querySelector("h3").textContent = "Cliente";
     if (!editing) {
       setupClientSearch(f, id);
-      f.plan.value = data.ajustes?.plan || "single";
+      f.plan.value = safePlan(data.ajustes?.plan);
       f.tasa.value = (data.ajustes?.tasa_inicial ?? 0) / 100;
+      f.elements.tipo_interes.value = "mensual";
+    } else {
+      f.elements.tipo_interes.value = ["mensual", "anual"].includes(p.tipo_interes) ? p.tipo_interes : "mensual";
     }
-    // Cálculo automático de la primera fecha de cobro según la frecuencia elegida.
+    // Cálculo automático de la primera fecha de cobro según frecuencia.
     let autoFirst = !editing;
     let lastAutoInicio = "";
     let lastAutoPlan = "";
     const autoNote = q("#auto-due-note");
+    const interestHelp = q("#interest-help");
+    const syncInterestHelp = () => {
+      if (!interestHelp) return;
+      const tipo = f.elements.tipo_interes.value;
+      interestHelp.textContent = EXPLICACIONES_INTERES[tipo] || EXPLICACIONES_INTERES.mensual;
+    };
+    f.elements.tipo_interes.addEventListener("change", () => f.oninput());
     const firstDueHint = (planVal) => ({
       weekly: "+7 días (semanal)",
       fortnight: "+15 días (quincenal)",
       monthly: "+1 mes (mensual)",
-      single: "+1 mes (pago único)",
-    })[planVal] || "+1 mes";
+    })[planVal] || "+1 mes (mensual)";
     const calcFirstDue = (inicioVal, planVal) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(inicioVal || "")) return "";
       if (planVal === "weekly") return addDays(inicioVal, 7);
@@ -2825,15 +2859,13 @@ function handleAction(a, id, draftToRestore = null) {
     firstTextInput?.addEventListener("input", markManual);
 
     f.oninput = () => {
-      const installments = f.plan.value !== "single";
-      if (q("#count").hidden === installments) {
-        q("#count").hidden = !installments;
-        f.numero.min = installments ? 2 : 1;
-        f.numero.value = installments ? 2 : 1;
-        q("#due").textContent = installments
-          ? "Fecha de la primera cuota"
-          : "Fecha de pago acordada";
-      }
+      if (!ALLOWED_PLANS.has(f.plan.value)) f.plan.value = "monthly";
+      q("#count").hidden = false;
+      f.numero.min = 2;
+      if (!f.numero.value || Number(f.numero.value) < 2) f.numero.value = 2;
+      q("#due").textContent = "Fecha de la primera cuota";
+      const installments = true;
+      syncInterestHelp();
       if (!editing && autoFirst && (f.inicio.value !== lastAutoInicio || f.plan.value !== lastAutoPlan)) {
         const suggested = calcFirstDue(f.inicio.value, f.plan.value);
         if (suggested) {
@@ -2850,14 +2882,16 @@ function handleAction(a, id, draftToRestore = null) {
           : "",
       );
 
-      const capital = Math.round(f.capital.value * 100),
-        total =
-          capital +
-          Math.floor((capital * Math.round(f.tasa.value * 100) + 5000) / 10000);
+      const capital = Math.round(Number(f.capital.value || 0) * 100);
+      const tasaBp = Math.round(Number(f.tasa.value || 0) * 100);
+      const tipoInt = ["mensual", "anual"].includes(f.elements.tipo_interes.value) ? f.elements.tipo_interes.value : "mensual";
+      const plazoCalc = plazoSugeridoMeses(f.plan.value, f.numero.value);
+      const total = calcularTotalSimpleCents(capital, tasaBp, tipoInt, plazoCalc);
       const n = Number(f.numero.value);
       const invalid = editing && total < p.abonado;
       if (editing) f.capital.setCustomValidity(invalid ? "El total no puede ser menor que lo cobrado." : "");
-      const lines = [["Capital",capital],["Interés",total-capital],["Total acordado",total]];
+      const interesLabel = `Interés ${tipoInt}`;
+      const lines = [["Capital",capital],[interesLabel,total-capital],["Total por devolver",total]];
       if (editing && !invalid) lines.push(["Pagado",p.abonado],["Saldo",total-p.abonado]);
       const preview = q("#total");
       preview.innerHTML = lines.map(([title,value])=>
@@ -2883,6 +2917,7 @@ function handleAction(a, id, draftToRestore = null) {
     f._draft.setExtra(() => ({ autoFirst }));
     if (editing) {
       f.numero.value = p.numero;
+      f.elements.tipo_interes.value = ["mensual", "anual"].includes(p.tipo_interes) ? p.tipo_interes : "mensual";
       if (draftToRestore && draftToRestore.path === "prestamos") {
         f._draft.restore(draftToRestore);
         showToast("Borrador restaurado", "info", 2600);
@@ -2912,11 +2947,12 @@ function handleAction(a, id, draftToRestore = null) {
           }
         }
         restoreFormFields(f, draftToRestore.values, { skip: ["cliente", "notificar"] });
-        if (f.plan.value !== "single") {
-          q("#count").hidden = false;
-          f.numero.min = 2;
-          q("#due").textContent = "Fecha de la primera cuota";
-        }
+        if (!["mensual", "anual"].includes(f.elements.tipo_interes.value)) f.elements.tipo_interes.value = "mensual";
+        f.plan.value = safePlan(f.plan.value);
+        q("#count").hidden = false;
+        f.numero.min = 2;
+        if (!f.numero.value || Number(f.numero.value) < 2) f.numero.value = 2;
+        q("#due").textContent = "Fecha de la primera cuota";
         if (draftToRestore.values?.primera) {
           lastAutoInicio = f.inicio.value;
           lastAutoPlan = f.plan.value;
@@ -3014,8 +3050,9 @@ function restorePersistedModal() {
     clearModalState();
   }
 }
-let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, erroresDuplicadosCliente, downloadXlsx, abrirSelectorMapa;
-Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs"), import("/mapa.mjs")]).then(([module, correo, cliente, excel, mapa]) => {
+let correoValido, errorCorreo, errorAcceso, sugerirCorreo, errorCorreoDominio, camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, erroresDuplicadosCliente, downloadXlsx, abrirSelectorMapa, EXPLICACIONES_INTERES, etiquetaTipoInteres, plazoSugeridoMeses, parsePlazoCent, formatPlazoMeses, calcularTotalSimpleCents, resumenInteres;
+Promise.all([import("/calendario.mjs"), import("/correo.mjs"), import("/cliente.mjs"), import("/excel.mjs"), import("/mapa.mjs"), import("/interes.mjs")]).then(([module, correo, cliente, excel, mapa, interes]) => {
+    ({ EXPLICACIONES_INTERES, etiquetaTipoInteres, plazoSugeridoMeses, parsePlazoCent, formatPlazoMeses, calcularTotalSimpleCents, resumenInteres } = interes);
     ({ downloadXlsx } = excel);
     ({ abrirSelectorMapa } = mapa);
     ({ camposCliente, validarFormularioCliente, parsearUbicacionMaps, actividadesSugeridas, erroresDuplicadosCliente } = cliente);
@@ -3131,7 +3168,7 @@ function presentation() {
    </div>
    <ol class="steps pro-steps">
      <li><h3>Registra al cliente</h3><p>Carga su cédula, vencimiento, domicilio, negocio, correo y ubicación opcional en Google Maps.</p></li>
-     <li><h3>Anota lo acordado</h3><p>Define el capital en BOB, interés y fecha de entrega. Elige pago único o cuotas y revisa el cronograma.</p></li>
+     <li><h3>Anota lo acordado</h3><p>Define el capital en BOB, interés y fecha de entrega. Elige cuotas semanales, quincenales o mensuales y revisa el cronograma.</p></li>
      <li><h3>Registra cada pago</h3><p>Ingresa cada abono y envía su comprobante al instante. Ambas cuentas ven el mismo saldo actualizado.</p></li>
    </ol>
  </section>
@@ -3832,7 +3869,9 @@ function exportViewCsv() {
       client(p.cliente)?.documento || "",
       date(p.inicio),
       { type: "money", v: p.capital / 100 },
+      etiquetaTipoInteres(p.tipo_interes),
       (p.tasa / 100).toFixed(2).replace(".", ",") + "%",
+      p.plazo_meses != null ? Number(p.plazo_meses) : "",
       { type: "money", v: agreed(p) / 100 },
       { type: "money", v: p.abonado / 100 },
       { type: "money", v: p.saldo / 100 },
@@ -3840,7 +3879,7 @@ function exportViewCsv() {
       statusOf(p),
     ]);
     return downloadXlsx(`prestamos-${stampDay}.xlsx`, "Préstamos",
-      ["N.º", "Cliente", "CI", "Entrega", "Capital (BOB)", "Interés", "Total (BOB)", "Pagado (BOB)", "Saldo (BOB)", "Plan", "Estado"], rows);
+      ["N.º", "Cliente", "CI", "Entrega", "Capital (BOB)", "Tipo de interés", "Tasa", "Plazo (meses)", "Total (BOB)", "Pagado (BOB)", "Saldo (BOB)", "Plan", "Estado"], rows);
   }
   if (page === "pagos") {
     const rows = payments().map(x => [
@@ -3884,7 +3923,7 @@ function printClientStatement(c) {
   const loansHtml = loans.length ? loans.map(p => `
     <div class="print-block">
       <h2>Préstamo · ${date(p.inicio)} · ${esc(statusOf(p))}</h2>
-      <p class="print-note">Entrega: ${date(p.inicio)} · ${esc(plan(p))} · ${p.tasa ? `Interés ${p.tasa / 100}%` : "Sin interés"}</p>
+      <p class="print-note">Entrega: ${date(p.inicio)} · ${esc(plan(p))} · ${esc(resumenInteres(p))}</p>
       <div class="print-grid">
         <div><span>Capital</span><b>${money(p.capital)}</b></div>
         <div><span>Total acordado</span><b>${money(agreed(p))}</b></div>
@@ -3923,7 +3962,7 @@ function printLoanStatement(p) {
     subtitle: `CI ${c.documento}${c.telefono ? " · Tel. " + c.telefono : ""} · Estado: ${statusOf(p)}`,
     body: `<div class="print-grid print-summary">
       <div><span>Capital</span><b>${money(p.capital)}</b></div>
-      <div><span>Interés (${p.tasa / 100}%)</span><b>${money(interest)}</b></div>
+      <div><span>${esc(resumenInteres(p))}</span><b>${money(interest)}</b></div>
       <div><span>Total acordado</span><b>${money(agreed(p))}</b></div>
       <div><span>Saldo pendiente</span><b>${money(p.saldo)}</b></div>
     </div>
